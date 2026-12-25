@@ -312,6 +312,7 @@ def list_users(
         users = (
             db.query(User)
             .options(joinedload(User.school))
+            .filter(User.role != "System Administrator")
             .order_by(User.id.asc())
             .all()
         )
@@ -366,6 +367,11 @@ def create_user(
             )
         target_school_id = current_user.school_id
     else:
+        if target_role == "System Administrator":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Platform Admins cannot create System Administrator accounts.",
+            )
         if target_role == "Platform Admin":
             target_school_id = None
         else:
@@ -433,6 +439,12 @@ def update_user(
     if target_user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
+    if target_user.role == "System Administrator":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="System Administrator accounts cannot be modified through Platform Admin endpoints.",
+        )
+
     if current_user.role == "School Admin":
         if target_user.school_id != current_user.school_id:
             raise HTTPException(
@@ -459,6 +471,11 @@ def update_user(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid role. Allowed roles: {', '.join(USER_ROLES)}.",
+            )
+        if new_role == "System Administrator":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot assign the System Administrator role via this endpoint.",
             )
         target_user.role = new_role
         if new_role == "Platform Admin":

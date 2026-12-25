@@ -8,8 +8,8 @@ import {
   mergeQuestions,
   reorderPaperQuestions,
   splitQuestion,
-  submitPaperQuestionsToHod,
-  submitQuestionToHod,
+  teacherVerifyClearQuestions,
+  teacherVerifyQuestion,
 } from "../../services/api";
 
 const QUESTION_TYPES = [
@@ -24,14 +24,20 @@ const DIFFICULTIES = ["Easy", "Medium", "Hard"];
 function getStatusBadgeClass(status) {
   if (status === "Approved") return "status-approved";
   if (status === "Rejected") return "status-rejected";
-  if (status === "Submitted") return "status-submitted";
   return "status-review";
+}
+
+function getStatusLabel(status) {
+  if (status === "Approved") return "Verified (Teacher)";
+  if (status === "Rejected") return "Rejected (Teacher)";
+  return "Pending Verification";
 }
 
 export default function ReviewExtractedQuestionsPage() {
   const [papers, setPapers] = useState([]);
   const [selectedPaperId, setSelectedPaperId] = useState("");
   const [questions, setQuestions] = useState([]);
+  const [filterTab, setFilterTab] = useState("All");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -42,7 +48,7 @@ export default function ReviewExtractedQuestionsPage() {
   const [splittingQuestion, setSplittingQuestion] = useState(null);
   const [splitForm, setSplitForm] = useState({});
   const [busyId, setBusyId] = useState(null);
-  const [submittingAll, setSubmittingAll] = useState(false);
+  const [verifyingClear, setVerifyingClear] = useState(false);
 
   const selectedPaper = papers.find((p) => String(p.id) === String(selectedPaperId));
 
@@ -147,7 +153,7 @@ export default function ReviewExtractedQuestionsPage() {
       );
       setEditingId(null);
       setSuccess(
-        `Saved corrections for ${updated.question_number}. Click "Submit to HOD" when ready for approval.`
+        `Saved corrections for ${updated.question_number}. Compare with the original image and click "Verify & Accept" when accurate.`
       );
     } catch (err) {
       setError(err.message || "Failed to save corrections.");
@@ -156,38 +162,51 @@ export default function ReviewExtractedQuestionsPage() {
     }
   }
 
-  async function handleSubmitOne(q) {
+  async function handleTeacherVerify(q, decision) {
     setError("");
     setSuccess("");
+    let note = "";
+    if (decision === "Rejected") {
+      const entered = window.prompt(
+        `Optional reason for rejecting digitised question ${q.question_number}:`,
+        ""
+      );
+      if (entered === null) return;
+      note = entered.trim();
+    }
     setBusyId(q.id);
     try {
-      const updated = await submitQuestionToHod(q.id);
+      const updated = await teacherVerifyQuestion(q.id, { decision, note });
       setQuestions((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
-      setSuccess(`Submitted ${updated.question_number} to HOD for approval.`);
+      setSuccess(
+        decision === "Approved"
+          ? `Digitised question ${updated.question_number} verified and accepted by Teacher.`
+          : `Digitised question ${updated.question_number} rejected by Teacher.`
+      );
     } catch (err) {
-      setError(err.message || "Failed to submit question to HOD.");
+      setError(err.message || "Failed to verify digitised question.");
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleSubmitAll() {
+  async function handleVerifyAllClear() {
     if (!selectedPaperId) return;
     setError("");
     setSuccess("");
-    setSubmittingAll(true);
+    setVerifyingClear(true);
     try {
-      const res = await submitPaperQuestionsToHod(selectedPaperId);
+      const res = await teacherVerifyClearQuestions(selectedPaperId);
       setSuccess(
-        `Submitted ${res.submitted_count} reviewed question(s) to HOD for approval.`
+        `Verified ${res.verified_count} clear digitised question(s). Please manually verify any remaining doubtful questions against the original image.`
       );
       await loadQuestions();
     } catch (err) {
-      setError(err.message || "Failed to submit questions to HOD.");
+      setError(err.message || "Failed to verify clear questions.");
     } finally {
-      setSubmittingAll(false);
+      setVerifyingClear(false);
     }
   }
 
@@ -280,18 +299,36 @@ export default function ReviewExtractedQuestionsPage() {
     }
   }
 
-  const submittableCount = questions.filter((q) =>
-    ["Pending Review", "Rejected"].includes(q.status)
+  const doubtfulCount = questions.filter(
+    (q) => q.verification_flag === "Doubtful" && q.status === "Pending Review"
   ).length;
+  const clearPendingCount = questions.filter(
+    (q) => (q.verification_flag || "Clear") === "Clear" && q.status === "Pending Review"
+  ).length;
+  const verifiedCount = questions.filter((q) => q.status === "Approved").length;
+  const rejectedCount = questions.filter((q) => q.status === "Rejected").length;
+
+  const displayedQuestions = questions.filter((q) => {
+    if (filterTab === "Doubtful") {
+      return q.verification_flag === "Doubtful" && q.status === "Pending Review";
+    }
+    if (filterTab === "Clear") {
+      return (q.verification_flag || "Clear") === "Clear" && q.status === "Pending Review";
+    }
+    if (filterTab === "Verified") return q.status === "Approved";
+    if (filterTab === "Rejected") return q.status === "Rejected";
+    return true;
+  });
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1>Teacher Review &amp; Verification</h1>
+          <h1>Verify Digitised Questions (Teacher Only)</h1>
           <p>
-            Compare extracted questions against the original question paper page,
-            edit, split, merge, reorder, save corrections, and submit to HOD.
+            Compare OCR-extracted questions against the original uploaded image/PDF.
+            Focus on <strong>doubtful</strong> questions, edit corrections, and accept
+            or reject them directly. <strong>Digitised questions are NOT sent to the HOD.</strong>
           </p>
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -301,14 +338,33 @@ export default function ReviewExtractedQuestionsPage() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={submittingAll || submittableCount === 0}
-            onClick={handleSubmitAll}
+            disabled={verifyingClear || clearPendingCount === 0}
+            onClick={handleVerifyAllClear}
           >
-            {submittingAll
-              ? "Submitting..."
-              : `Submit All to HOD (${submittableCount})`}
+            {verifyingClear
+              ? "Verifying..."
+              : `Verify All Clear (${clearPendingCount})`}
           </button>
         </div>
+      </div>
+
+      <div className="builder-step-tabs" role="tablist" style={{ marginBottom: 14 }}>
+        {[
+          { key: "All", label: `All (${questions.length})` },
+          { key: "Doubtful", label: `Doubtful — Needs Check (${doubtfulCount})` },
+          { key: "Clear", label: `Clear Pending (${clearPendingCount})` },
+          { key: "Verified", label: `Verified (${verifiedCount})` },
+          { key: "Rejected", label: `Rejected (${rejectedCount})` },
+        ].map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            className={`step-tab ${filterTab === tab.key ? "active" : ""}`}
+            onClick={() => setFilterTab(tab.key)}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {error && (
@@ -402,13 +458,20 @@ export default function ReviewExtractedQuestionsPage() {
             </div>
           ) : (
             <div className="question-cards-list">
-              {questions.map((q, index) => {
-                const isLocked = q.status === "Approved";
+              {displayedQuestions.map((q) => {
+                const index = questions.findIndex((item) => item.id === q.id);
+                const isLocked = false;
+                const isDoubtful = q.verification_flag === "Doubtful";
                 const isEditing = editingId === q.id;
                 return (
                   <article
                     key={q.id}
                     className="question-card"
+                    style={
+                      isDoubtful && q.status === "Pending Review"
+                        ? { borderColor: "#f59e0b", background: "#fffbeb" }
+                        : undefined
+                    }
                     onClick={() => {
                       if (q.page_number && q.page_number !== activePage) {
                         setActivePage(q.page_number);
@@ -424,13 +487,33 @@ export default function ReviewExtractedQuestionsPage() {
                         )}
                         <span className="q-meta-pill">{q.marks} Marks</span>
                         <span className="q-meta-pill">{q.question_type}</span>
+                        {isDoubtful && q.status === "Pending Review" && (
+                          <span className="status-badge status-processing">
+                            Doubtful OCR — Verify
+                          </span>
+                        )}
+                        {!isDoubtful && q.status === "Pending Review" && (
+                          <span className="status-badge status-approved">
+                            Clear OCR
+                          </span>
+                        )}
                       </div>
                       <span
                         className={`status-badge ${getStatusBadgeClass(q.status)}`}
                       >
-                        {q.status}
+                        {getStatusLabel(q.status)}
                       </span>
                     </div>
+
+                    {isDoubtful && q.doubtful_reasons?.length > 0 && q.status === "Pending Review" && (
+                      <div
+                        className="alert alert-info"
+                        style={{ padding: "8px 12px", marginBottom: 10, fontSize: 12.5 }}
+                      >
+                        <strong>Why flagged as doubtful:</strong>{" "}
+                        {q.doubtful_reasons.join(" • ")}
+                      </div>
+                    )}
 
                     {isEditing ? (
                       <div style={{ display: "grid", gap: 10 }}>
@@ -687,16 +770,17 @@ export default function ReviewExtractedQuestionsPage() {
                           </div>
                         )}
 
-                        {q.hod_comment && (
+                        {q.teacher_verification_note && (
                           <div
                             className={`alert ${
                               q.status === "Rejected"
                                 ? "alert-error"
-                                : "alert-info"
+                                : "alert-success"
                             }`}
                             style={{ padding: "8px 12px", marginBottom: 10 }}
                           >
-                            <strong>HOD Comment:</strong> {q.hod_comment}
+                            <strong>Teacher Verification Note:</strong>{" "}
+                            {q.teacher_verification_note}
                           </div>
                         )}
 
@@ -764,17 +848,30 @@ export default function ReviewExtractedQuestionsPage() {
                                     Merge w/ Next
                                   </button>
                                 )}
-                              {q.status !== "Submitted" && (
+                              {q.status !== "Approved" && (
                                 <button
                                   type="button"
                                   className="btn btn-primary btn-sm"
                                   disabled={busyId === q.id}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    handleSubmitOne(q);
+                                    handleTeacherVerify(q, "Approved");
                                   }}
                                 >
-                                  Submit to HOD
+                                  Verify &amp; Accept
+                                </button>
+                              )}
+                              {q.status !== "Rejected" && (
+                                <button
+                                  type="button"
+                                  className="btn btn-danger-outline btn-sm"
+                                  disabled={busyId === q.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleTeacherVerify(q, "Rejected");
+                                  }}
+                                >
+                                  Reject
                                 </button>
                               )}
                             </>

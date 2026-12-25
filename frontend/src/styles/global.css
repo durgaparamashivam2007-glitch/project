@@ -1233,3 +1233,123 @@ select {
     grid-template-columns: 1fr;
   }
 }
+
+/* Day 4: Create New Question Paper & Preview */
+.builder-step-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.step-tab {
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.step-tab.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.paper-preview-sheet {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-md);
+  padding: 36px 40px;
+  box-shadow: var(--shadow-md);
+  max-width: 860px;
+  margin: 0 auto;
+  color: #111827;
+}
+
+.preview-school-name {
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+  color: #0f2942;
+  margin: 0 0 4px;
+}
+
+.preview-board-name {
+  text-align: center;
+  font-size: 13.5px;
+  color: #475569;
+  margin: 0 0 4px;
+}
+
+.preview-exam-heading {
+  text-align: center;
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0 0 14px;
+}
+
+.preview-meta-box {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 16px;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+.preview-section-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #eef2f6;
+  border-bottom: 1.5px solid #64748b;
+  padding: 7px 12px;
+  font-weight: 700;
+  font-size: 13.5px;
+  color: #0f2942;
+  margin: 18px 0 10px;
+}
+
+.preview-question-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px;
+  gap: 12px;
+  margin-bottom: 10px;
+  align-items: start;
+}
+
+.preview-question-marks {
+  text-align: right;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.selector-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .selector-split-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .paper-preview-sheet {
+    padding: 20px 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  .preview-meta-box {
+    grid-template-columns: 1fr;
+  }
+}

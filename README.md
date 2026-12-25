@@ -186,3 +186,63 @@ In `PS07_Question_Paper_Digitisation\backend`:
 > pip install paddlepaddle paddleocr pix2text
 > ```
 > The backend automatically detects and switches to native `PaddleOCR` and `Pix2Text` when they are installed.
+
+
+---
+
+## 8. Day 4 – Create New Question Paper, Marks Validation & PDF/DOCX Export
+
+### Added Features
+- **Teacher Sidebar Menu:** Added **Create New Question Paper** (`/teacher/create-paper`), clearly separated from **Upload Question Paper** (`/teacher/upload`).
+- **Blueprint Configuration:** Add/remove sections (`MCQ`, `Very Short Answer`, `Short Answer`, `Long Answer`), question counts, marks per question, internal OR choices, duplicate control, and live total calculation.
+- **Approved Question Selection:** Connected strictly to HOD-approved questions in the Question Bank with keyword search and filters (Class, Subject, Chapter, Topic, Marks, Question Type, Difficulty).
+- **Strict Marks Validation (`backend/app/services/paper_generator.py`):**
+  - Verifies every section count & total marks match the blueprint and overall Maximum Marks.
+  - Internal `OR` alternatives are counted **once** and never double-counted.
+  - Blocks PDF and DOCX export until validation passes (`400 Bad Request` on backend + disabled buttons on frontend).
+- **Real File Export (`backend/app/services/paper_exporter.py`):**
+  - **PDF Export:** Generated via **ReportLab**.
+  - **DOCX Export:** Generated via **python-docx**.
+  - Both include school name, board, examination heading, class, subject, academic year, duration, max marks, instructions, section headings, sequential question numbers, marks, MCQ options, subquestions, and OR alternatives.
+
+### Install Day 4 Packages
+```powershell
+# reportlab: Generates formatted A4 PDF examination papers
+# python-docx: Generates formatted A4 Microsoft Word (.docx) examination papers
+.\.venv\Scripts\python.exe -m pip install reportlab python-docx
+```
+
+---
+
+## 9. System Administrator, Profile Management, Syllabus, Blueprints & AI Generation Update
+
+### New Role & Dashboards
+- **System Administrator (Website Owner):** Separate role strictly isolated from `Platform Admin` (`403 Forbidden` if `Platform Admin` calls `/api/sysadmin/*`).
+  - Account (dev seed): `sysadmin@ps07.edu.in` / `DevPass@2026` → `/sysadmin`
+  - Features: System overview, API/DB health, Issue Management (with PNG/JPG screenshot viewer, priority, status, resolution notes & notifications), Feedback Management, Platform Updates/Announcements, and System Monitoring (backend error log table).
+- **Platform Admin Support Menu:** Added `Report an Issue`, `Send Feedback`, and `System Updates` (with notification tracking).
+
+### Editable Profile Settings (All 5 Roles)
+- Edit Full Name & Phone Number (`PUT /api/auth/me`).
+- Change Password requiring current password verification (`POST /api/auth/change-password`).
+- Verified Email Change workflow (`POST /api/auth/request-email-change`, `POST /api/auth/verify-email-change`).
+  - Set `EMAIL_VERIFY_DEV_ECHO=false` in production and wire SMTP delivery.
+
+### Teacher Syllabus Management & Reusable Blueprints
+- **Syllabus Management (`/teacher/syllabus`):** Upload PDF, DOCX, JPG, or PNG syllabuses; auto-extract text/units/chapters/topics; edit manually; replace file; download original; delete own syllabus.
+- **Reusable Blueprints (`/teacher/blueprints`):** Create, edit, save, delete, and reuse blueprints with section distribution, unit-wise & chapter-wise weightage, difficulty distribution (Easy/Medium/Difficult = 100%), internal OR (counted once), and enforced **maximum 100 marks**.
+
+### Three Question Paper Generation Methods (`/teacher/create-paper`)
+1. **Option 1: Existing HOD-Approved Question Bank** (original Day 4 flow preserved).
+2. **Option 2: Uploaded Syllabus (AI)** (`POST /api/generated-papers/generate-ai`): Uses backend LLM integration via `GEMINI_API_KEY` or `OPENAI_API_KEY` in `backend/.env`. Never fabricates questions; returns `503` if no AI key is configured.
+3. **Option 3: Manual Creation** (`generation_mode: "manual"`): Create sections and questions from scratch with full blueprint validation and PDF/DOCX export.
+
+### Optional AI Environment Variables (`backend/.env`)
+```env
+AI_PROVIDER=auto            # auto | gemini | openai
+GEMINI_API_KEY=             # Google Gemini API key (keep server-side only!)
+GEMINI_MODEL=gemini-2.0-flash
+OPENAI_API_KEY=             # OpenAI or OpenAI-compatible API key
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_MODEL=gpt-4o-mini
+```

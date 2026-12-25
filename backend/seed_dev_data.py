@@ -59,6 +59,13 @@ def seed() -> None:
 
         dev_users = [
             {
+                "name": "System Administrator",
+                "email": "sysadmin@ps07.edu.in",
+                "role": "System Administrator",
+                "school_id": None,
+                "password": os.getenv("DEV_SYSADMIN_PASSWORD", default_dev_pw),
+            },
+            {
                 "name": "Platform Administrator",
                 "email": "platform.admin@ps07.edu.in",
                 "role": "Platform Admin",

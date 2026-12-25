@@ -108,6 +108,9 @@ export default function TeacherDashboard() {
           </p>
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <Link to="/teacher/create-paper" className="btn btn-secondary">
+            Create New Question Paper
+          </Link>
           <Link to="/teacher/review-questions" className="btn btn-secondary">
             Review Extracted Questions
           </Link>
@@ -118,8 +121,25 @@ export default function TeacherDashboard() {
       </div>
 
       {error && (
-        <div className="alert alert-error" role="alert">
-          {error}
+        <div
+          className="alert alert-error"
+          role="alert"
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setLoading(true);
+              setError("");
+              refreshDashboard()
+                .catch((err) => setError(err.message || "Failed to load teacher dashboard."))
+                .finally(() => setLoading(false));
+            }}
+          >
+            Retry
+          </button>
         </div>
       )}
       {success && (

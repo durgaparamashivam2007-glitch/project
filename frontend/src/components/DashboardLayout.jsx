@@ -3,6 +3,14 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 const ROLE_SIDEBAR_MENUS = {
+  "System Administrator": [
+    { label: "System Overview", to: "/sysadmin", end: true },
+    { label: "Issue Management", to: "/sysadmin/issues" },
+    { label: "Feedback Management", to: "/sysadmin/feedback" },
+    { label: "Platform Updates", to: "/sysadmin/announcements" },
+    { label: "System Monitoring", to: "/sysadmin/monitoring" },
+    { label: "Settings", to: "/sysadmin/settings" },
+  ],
   "Platform Admin": [
     { label: "Platform Overview", to: "/platform-admin", end: true },
     { label: "Manage Schools", to: "/platform-admin/schools" },
@@ -10,10 +18,14 @@ const ROLE_SIDEBAR_MENUS = {
     { label: "All Uploaded Papers", to: "/platform-admin/papers" },
     { label: "Question Sharing", to: "/platform-admin/sharing" },
     { label: "Platform Activity Logs", to: "/platform-admin/activity" },
+    { label: "Report an Issue", to: "/platform-admin/report-issue" },
+    { label: "Send Feedback", to: "/platform-admin/feedback" },
+    { label: "System Updates", to: "/platform-admin/updates" },
     { label: "Settings", to: "/platform-admin/settings" },
   ],
   "School Admin": [
     { label: "School Overview", to: "/school-admin", end: true },
+    { label: "Class & Group Management", to: "/school-admin/groups" },
     { label: "Teachers & HODs", to: "/school-admin/users" },
     { label: "School Uploaded Papers", to: "/school-admin/papers" },
     { label: "School Activity Logs", to: "/school-admin/activity" },
@@ -21,19 +33,22 @@ const ROLE_SIDEBAR_MENUS = {
   ],
   Teacher: [
     { label: "Teacher Overview", to: "/teacher", end: true },
+    { label: "Syllabus Management", to: "/teacher/syllabus" },
+    { label: "Blueprints", to: "/teacher/blueprints" },
     { label: "Upload Question Paper", to: "/teacher/upload" },
+    { label: "Create New Question Paper", to: "/teacher/create-paper" },
     { label: "My Uploaded Papers", to: "/teacher/my-papers" },
     { label: "Extraction Results", to: "/teacher/extractions" },
-    { label: "Review Extracted Questions", to: "/teacher/review-questions" },
+    { label: "Verify Digitised Questions", to: "/teacher/review-questions" },
     { label: "Duplicate Detection", to: "/teacher/duplicates" },
     { label: "Approved Question Bank", to: "/teacher/question-bank" },
+    { label: "Model Examination Papers", to: "/teacher/model-papers" },
     { label: "Settings", to: "/teacher/settings" },
   ],
   HOD: [
     { label: "HOD Overview", to: "/hod", end: true },
-    { label: "Pending Reviews", to: "/hod/pending-reviews" },
-    { label: "Approved Questions", to: "/hod/approved-questions" },
-    { label: "Rejected Questions", to: "/hod/rejected-questions" },
+    { label: "Question Paper Approvals", to: "/hod/paper-approvals" },
+    { label: "Model Examination Papers", to: "/hod/model-papers" },
     { label: "Duplicate Detection", to: "/hod/duplicates" },
     { label: "Question Bank", to: "/hod/question-bank" },
     { label: "Settings", to: "/hod/settings" },
@@ -124,7 +139,10 @@ export default function DashboardLayout() {
             <div className="user-meta">
               <div className="user-name">{user?.name}</div>
               <div className="user-sub">
-                {user?.school_name || "All Participating Schools (Platform Scope)"}
+                {user?.school_name ||
+                  (user?.role === "System Administrator"
+                    ? "Website Owner & Technical Administration"
+                    : "All Participating Schools (Platform Scope)")}
               </div>
             </div>
             <span className="role-badge">{user?.role}</span>

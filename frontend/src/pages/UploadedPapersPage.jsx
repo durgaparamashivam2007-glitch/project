@@ -94,9 +94,10 @@ export default function UploadedPapersPage({
     try {
       const res = await deleteQuestionPaper(paper.id);
       setPaperToDelete(null);
+      setPapers((prev) => prev.filter((p) => p.id !== paper.id));
       setSuccess(
         res?.message ||
-          `Question paper '${paper.original_filename}' was deleted successfully.`
+          `Question paper '${paper.original_filename}' was removed from your active uploaded papers.`
       );
       await loadPapers();
     } catch (err) {
@@ -120,7 +121,9 @@ export default function UploadedPapersPage({
     <div>
       <div className="page-header">
         <div>
-          <h1>{pageTitle}</h1>
+          <h1>
+            {pageTitle} ({papers.length})
+          </h1>
           <p>{pageDescription}</p>
         </div>
         {showTeacherUploadLink && (

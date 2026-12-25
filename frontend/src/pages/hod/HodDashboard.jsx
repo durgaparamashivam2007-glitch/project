@@ -30,16 +30,20 @@ export default function HodDashboard() {
         <div>
           <h1>HOD Dashboard</h1>
           <p>
-            Department-level academic review and approval overview for{" "}
-            <strong>{overview?.school_name || "your school"}</strong>.
+            Final approval overview for <strong>newly generated question papers</strong>{" "}
+            submitted by teachers in <strong>{overview?.school_name || "your school"}</strong>.
+            (Uploaded/digitised OCR verification is handled directly by Teachers.)
           </p>
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <Link to="/hod/paper-approvals" className="btn btn-primary">
+            Open Paper Approvals
+          </Link>
+          <Link to="/hod/model-papers" className="btn btn-secondary">
+            Model Examination Papers
+          </Link>
           <Link to="/hod/question-bank" className="btn btn-secondary">
             Question Bank
-          </Link>
-          <Link to="/hod/pending-reviews" className="btn btn-primary">
-            Open Pending Reviews
           </Link>
         </div>
       </div>
@@ -52,84 +56,60 @@ export default function HodDashboard() {
 
       <div className="stats-grid">
         <div className="stat-card stat-review">
-          <div className="stat-label">Submitted for Review</div>
+          <div className="stat-label">Pending Paper Approvals</div>
           <div className="stat-value">
-            {loading ? "-" : overview?.submitted_reviews ?? 0}
-          </div>
-        </div>
-        <div className="stat-card stat-approved">
-          <div className="stat-label">Approved Questions</div>
-          <div className="stat-value">
-            {loading ? "-" : overview?.approved_questions ?? 0}
-          </div>
-        </div>
-        <div className="stat-card stat-rejected">
-          <div className="stat-label">Rejected Questions</div>
-          <div className="stat-value">
-            {loading ? "-" : overview?.rejected_questions ?? 0}
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">Total Submitted Questions</div>
-          <div className="stat-value">
-            {loading ? "-" : overview?.total_questions ?? 0}
+            {loading ? "-" : overview?.pending_paper_approvals ?? 0}
           </div>
         </div>
         <div className="stat-card stat-processing">
+          <div className="stat-label">Returned for Correction</div>
+          <div className="stat-value">
+            {loading ? "-" : overview?.returned_papers ?? 0}
+          </div>
+        </div>
+        <div className="stat-card stat-approved">
+          <div className="stat-label">Approved Papers</div>
+          <div className="stat-value">
+            {loading ? "-" : overview?.approved_papers ?? 0}
+          </div>
+        </div>
+        <div className="stat-card stat-rejected">
+          <div className="stat-label">Rejected Papers</div>
+          <div className="stat-value">
+            {loading ? "-" : overview?.rejected_papers ?? 0}
+          </div>
+        </div>
+        <div className="stat-card">
           <div className="stat-label">Approval Rate</div>
           <div className="stat-value">
-            {loading ? "-" : `${overview?.approval_rate ?? 0}%`}
+            {loading ? "-" : `${overview?.paper_approval_rate ?? 0}%`}
           </div>
         </div>
       </div>
 
       <div className="card">
         <div className="card-header">
-          <h2>Department Subject-Wise Approval Statistics</h2>
-          <Link to="/hod/pending-reviews" className="btn btn-secondary btn-sm">
-            Review Submitted Questions
+          <h2>Workflow Responsibility Guide</h2>
+          <Link to="/hod/paper-approvals" className="btn btn-secondary btn-sm">
+            Review Submitted Papers
           </Link>
         </div>
-
-        {loading ? (
-          <div className="empty-state">
-            <div className="spinner" style={{ margin: "0 auto 10px" }} />
-            <p>Loading department statistics...</p>
-          </div>
-        ) : !overview?.subject_breakdown?.length ? (
-          <div className="empty-state">
-            <h3>No submitted questions awaiting department review</h3>
-            <p>
-              Once Teachers submit extracted questions from uploaded papers,
-              subject-wise approval counts will appear here.
-            </p>
-          </div>
-        ) : (
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Subject</th>
-                  <th>Pending Review</th>
-                  <th>Approved</th>
-                  <th>Rejected</th>
-                </tr>
-              </thead>
-              <tbody>
-                {overview.subject_breakdown.map((row) => (
-                  <tr key={row.subject}>
-                    <td>
-                      <strong>{row.subject}</strong>
-                    </td>
-                    <td>{row.pending_count}</td>
-                    <td>{row.approved_count}</td>
-                    <td>{row.rejected_count}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <div className="card-body">
+          <p style={{ marginTop: 0, fontSize: 13.5, color: "#334155" }}>
+            This queue contains <strong>only newly generated question papers</strong>{" "}
+            from all three generation methods:
+          </p>
+          <ul style={{ marginBottom: 0, fontSize: 13.5, color: "#334155" }}>
+            <li><strong>Option 1:</strong> Previous Question Paper-Based Generation</li>
+            <li><strong>Option 2:</strong> Select Approved Questions</li>
+            <li><strong>Option 3:</strong> Syllabus and Blueprint-Based Generation</li>
+          </ul>
+          <p style={{ marginBottom: 0, marginTop: 10, fontSize: 12.5, color: "#64748b" }}>
+            Note: OCR extraction review and doubtful digitised question verification
+            are completed directly by Teachers and are intentionally excluded from this
+            HOD approval queue.
+          </p>
+        </div>
       </div>
     </div>
   );

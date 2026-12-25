@@ -1,6 +1,6 @@
 import os
 from urllib.parse import quote_plus
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.config import BACKEND_DIR
@@ -31,9 +31,18 @@ DATABASE_URL = build_database_url()
 
 engine_kwargs = {"pool_pre_ping": True}
 if DATABASE_URL.startswith("sqlite"):
-    engine_kwargs["connect_args"] = {"check_same_thread": False}
+    engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
 
 engine = create_engine(DATABASE_URL, **engine_kwargs)
+
+if DATABASE_URL.startswith("sqlite"):
+    @event.listens_for(engine, "connect")
+    def _configure_sqlite_pragmas(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL;")
+        cursor.execute("PRAGMA synchronous=NORMAL;")
+        cursor.execute("PRAGMA busy_timeout=30000;")
+        cursor.close()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -58,7 +67,19 @@ def _ensure_day2_columns() -> None:
     datetime_type = "DATETIME"
 
     migrations = {
+        "users": [
+            ("phone_number", "VARCHAR(30)"),
+            ("pending_email", "VARCHAR(255)"),
+            ("email_verify_token", "VARCHAR(128)"),
+            ("email_verify_expires_at", datetime_type),
+        ],
         "question_papers": [
+            ("group_id", "INTEGER"),
+            ("group_name", "VARCHAR(150)"),
+            ("subject_id", "INTEGER"),
+            ("is_deleted", f"{bool_type} DEFAULT 0"),
+            ("deleted_by", "INTEGER"),
+            ("deleted_at", datetime_type),
             ("pdf_type", "VARCHAR(30)"),
             ("page_count", "INTEGER"),
             ("ocr_engine", "VARCHAR(150)"),
@@ -78,8 +99,43 @@ def _ensure_day2_columns() -> None:
             ("or_alternative_text", "TEXT"),
             ("math_expressions_json", "TEXT"),
             ("extraction_source", "VARCHAR(60)"),
+            ("verification_flag", "VARCHAR(20) DEFAULT 'Clear'"),
+            ("doubtful_reasons_json", "TEXT"),
+            ("teacher_verified_by", "INTEGER"),
+            ("teacher_verified_at", datetime_type),
+            ("teacher_verification_note", "TEXT"),
+            ("removed_from_bank", f"{bool_type} DEFAULT 0"),
+            ("removed_from_bank_by", "INTEGER"),
+            ("removed_from_bank_at", datetime_type),
+            ("removed_from_bank_reason", "TEXT"),
             ("submitted_by", "INTEGER"),
             ("submitted_at", datetime_type),
+        ],
+        "syllabuses": [
+            ("group_id", "INTEGER"),
+            ("group_name", "VARCHAR(150)"),
+            ("subject_id", "INTEGER"),
+        ],
+        "blueprints": [
+            ("group_id", "INTEGER"),
+            ("group_name", "VARCHAR(150)"),
+            ("subject_id", "INTEGER"),
+        ],
+        "generated_question_papers": [
+            ("generation_mode", "VARCHAR(30) DEFAULT 'question_bank'"),
+            ("syllabus_id", "INTEGER"),
+            ("blueprint_id", "INTEGER"),
+            ("group_id", "INTEGER"),
+            ("group_name", "VARCHAR(150)"),
+            ("subject_id", "INTEGER"),
+            ("paper_status", "VARCHAR(30) DEFAULT 'Draft'"),
+            ("ai_provider", "VARCHAR(80)"),
+            ("source_previous_paper_ids_json", "TEXT"),
+            ("submitted_by", "INTEGER"),
+            ("submitted_at", datetime_type),
+            ("hod_decision_by", "INTEGER"),
+            ("hod_decision_at", datetime_type),
+            ("hod_comment", "TEXT"),
         ],
     }
 

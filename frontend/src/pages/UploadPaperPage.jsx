@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import ClassGroupSubjectFields from "../components/ClassGroupSubjectFields";
 import { formatFileSize } from "../components/PaperDetailsModal";
 import { useAuth } from "../context/AuthContext";
 import {
+  detectPaperMetadata,
+  fetchSchoolGroups,
   fetchSchools,
   fetchUploadMetadata,
   uploadQuestionPaper,
@@ -30,10 +33,13 @@ export default function UploadPaperPage() {
     ],
   });
   const [schools, setSchools] = useState([]);
+  const [groups, setGroups] = useState([]);
 
   const [formState, setFormState] = useState({
     board_name: "Tamil Nadu State Board (Samacheer Kalvi)",
     class_name: "Class 10",
+    group_id: "",
+    subject_id: "",
     medium: "English",
     subject: "Mathematics",
     academic_year: "2025-2026",
@@ -42,6 +48,8 @@ export default function UploadPaperPage() {
   });
 
   const [selectedFile, setSelectedFile] = useState(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detectionResult, setDetectionResult] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -52,14 +60,16 @@ export default function UploadPaperPage() {
     let active = true;
     async function loadOptions() {
       try {
-        const [metaRes, schoolList] = await Promise.all([
+        const [metaRes, schoolList, groupList] = await Promise.all([
           fetchUploadMetadata(),
           fetchSchools(),
+          fetchSchoolGroups({ class_name: "Class 12", active_only: true }).catch(() => []),
         ]);
         if (!active) return;
 
         setMetadata(metaRes);
         setSchools(schoolList);
+        setGroups(groupList || []);
         setFormState((prev) => ({
           ...prev,
           board_name: metaRes.board_name,
@@ -107,9 +117,10 @@ export default function UploadPaperPage() {
     return "";
   }
 
-  function handleFileSelected(file) {
+  async function handleFileSelected(file) {
     setErrorMessage("");
     setSuccessPaper(null);
+    setDetectionResult(null);
     if (!file) return;
 
     const validationError = validateClientFile(file);
@@ -120,10 +131,44 @@ export default function UploadPaperPage() {
     }
 
     setSelectedFile(file);
+    setDetecting(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const detected = await detectPaperMetadata(fd);
+      setDetectionResult(detected);
+      if (detected) {
+        setFormState((prev) => ({
+          ...prev,
+          board_name: detected.board_name || prev.board_name,
+          class_name: detected.class_name || prev.class_name,
+          group_id:
+            detected.class_name === "Class 12" && detected.group_id
+              ? String(detected.group_id)
+              : "",
+          subject_id:
+            detected.class_name === "Class 12" && detected.subject_id
+              ? String(detected.subject_id)
+              : "",
+          subject: detected.subject || prev.subject,
+          medium: detected.medium || prev.medium,
+          academic_year: detected.academic_year || prev.academic_year,
+          examination_type: detected.examination_type || prev.examination_type,
+        }));
+      }
+    } catch {
+      setDetectionResult({
+        uncertain: true,
+        note: "Automatic detection could not read this file. Please confirm Class, Group, and Subject manually before saving.",
+      });
+    } finally {
+      setDetecting(false);
+    }
   }
 
   function handleRemoveFile() {
     setSelectedFile(null);
+    setDetectionResult(null);
     setUploadProgress(0);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -159,6 +204,12 @@ export default function UploadPaperPage() {
     const payload = new FormData();
     payload.append("board_name", formState.board_name);
     payload.append("class_name", formState.class_name);
+    if (formState.class_name === "Class 12" && formState.group_id) {
+      payload.append("group_id", formState.group_id);
+    }
+    if (formState.class_name === "Class 12" && formState.subject_id) {
+      payload.append("subject_id", formState.subject_id);
+    }
     payload.append("medium", formState.medium);
     payload.append("subject", formState.subject);
     payload.append("academic_year", formState.academic_year);
@@ -271,24 +322,38 @@ export default function UploadPaperPage() {
               </select>
             </div>
 
-            <div className="form-group">
-              <label htmlFor="class_name">Class</label>
-              <select
-                id="class_name"
-                className="form-control"
-                value={formState.class_name}
-                onChange={(e) =>
-                  setFormState({ ...formState, class_name: e.target.value })
-                }
-                disabled={uploading}
-              >
-                {metadata.classes.map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <ClassGroupSubjectFields
+              className={formState.class_name}
+              groupId={formState.group_id}
+              subject={formState.subject}
+              subjectId={formState.subject_id}
+              groups={groups}
+              disabled={uploading}
+              onClassChange={(nextClass) =>
+                setFormState((prev) => ({
+                  ...prev,
+                  class_name: nextClass,
+                  group_id: "",
+                  subject_id: "",
+                  subject: nextClass === "Class 10" ? "Mathematics" : "",
+                }))
+              }
+              onGroupChange={(chosen) =>
+                setFormState((prev) => ({
+                  ...prev,
+                  group_id: chosen ? String(chosen.id) : "",
+                  subject_id: "",
+                  subject: "",
+                }))
+              }
+              onSubjectChange={({ name, id }) =>
+                setFormState((prev) => ({
+                  ...prev,
+                  subject: name,
+                  subject_id: id ? String(id) : "",
+                }))
+              }
+            />
 
             <div className="form-group">
               <label htmlFor="medium">Medium</label>
@@ -304,25 +369,6 @@ export default function UploadPaperPage() {
                 {metadata.mediums.map((med) => (
                   <option key={med} value={med}>
                     {med}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="subject">Subject</label>
-              <select
-                id="subject"
-                className="form-control"
-                value={formState.subject}
-                onChange={(e) =>
-                  setFormState({ ...formState, subject: e.target.value })
-                }
-                disabled={uploading}
-              >
-                {metadata.subjects.map((sub) => (
-                  <option key={sub} value={sub}>
-                    {sub}
                   </option>
                 ))}
               </select>
@@ -433,6 +479,46 @@ export default function UploadPaperPage() {
                 >
                   Remove File
                 </button>
+              </div>
+            )}
+
+            {detecting && (
+              <div className="alert alert-info" style={{ marginTop: 10 }}>
+                Automatically identifying Class, Subject, Group, Board, Medium,
+                and Academic Year using OCR &amp; AI...
+              </div>
+            )}
+
+            {detectionResult && !detecting && (
+              <div
+                className={`alert ${
+                  detectionResult.uncertain ? "alert-info" : "alert-success"
+                }`}
+                style={{ marginTop: 10 }}
+              >
+                <strong>
+                  {detectionResult.uncertain
+                    ? "Please Confirm Detected Details:"
+                    : "Detected Question Paper Details (Please Review):"}
+                </strong>{" "}
+                {detectionResult.class_name || "Class unknown"}
+                {detectionResult.group_name
+                  ? ` (${detectionResult.group_name})`
+                  : ""}{" "}
+                • {detectionResult.subject || "Subject unknown"} •{" "}
+                {detectionResult.academic_year || "Year unknown"} •{" "}
+                {detectionResult.examination_type || "Exam unknown"}
+                {detectionResult.confidence
+                  ? ` [Confidence: ${detectionResult.confidence}]`
+                  : ""}
+                {detectionResult.note && (
+                  <div style={{ fontSize: 12.5, marginTop: 4 }}>
+                    {detectionResult.note}
+                  </div>
+                )}
+                <div style={{ fontSize: 12, marginTop: 4 }}>
+                  You can correct any field above before clicking Upload.
+                </div>
               </div>
             )}
 

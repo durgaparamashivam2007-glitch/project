@@ -12,18 +12,32 @@ import SettingsPage from "./pages/SettingsPage";
 import UploadPaperPage from "./pages/UploadPaperPage";
 import UploadedPapersPage from "./pages/UploadedPapersPage";
 import HodDashboard from "./pages/hod/HodDashboard";
+import HodPaperApprovalsPage from "./pages/hod/HodPaperApprovalsPage";
 import HodReviewQueuePage from "./pages/hod/HodReviewQueuePage";
 import ManageSchoolsPage from "./pages/platformAdmin/ManageSchoolsPage";
 import PlatformAdminDashboard from "./pages/platformAdmin/PlatformAdminDashboard";
 import PlatformUsersPage from "./pages/platformAdmin/PlatformUsersPage";
 import SchoolSharingPage from "./pages/platformAdmin/SchoolSharingPage";
 import SchoolAdminDashboard from "./pages/schoolAdmin/SchoolAdminDashboard";
+import ClassGroupManagementPage from "./pages/schoolAdmin/ClassGroupManagementPage";
 import SchoolUsersPage from "./pages/schoolAdmin/SchoolUsersPage";
+import SysAdminDashboard from "./pages/sysadmin/SysAdminDashboard";
+import IssueManagementPage from "./pages/sysadmin/IssueManagementPage";
+import FeedbackManagementPage from "./pages/sysadmin/FeedbackManagementPage";
+import AnnouncementsPage from "./pages/sysadmin/AnnouncementsPage";
+import SystemMonitoringPage from "./pages/sysadmin/SystemMonitoringPage";
+import ReportIssuePage from "./pages/platformAdmin/ReportIssuePage";
+import SendFeedbackPage from "./pages/platformAdmin/SendFeedbackPage";
+import SystemUpdatesPage from "./pages/platformAdmin/SystemUpdatesPage";
 import ActivityLogsPage from "./pages/shared/ActivityLogsPage";
 import DuplicateDetectionPage from "./pages/shared/DuplicateDetectionPage";
+import ModelExaminationPapersPage from "./pages/shared/ModelExaminationPapersPage";
 import QuestionBankPage from "./pages/shared/QuestionBankPage";
 import ReviewExtractedQuestionsPage from "./pages/teacher/ReviewExtractedQuestionsPage";
+import CreateQuestionPaperPage from "./pages/teacher/CreateQuestionPaperPage";
 import ExtractionResultsPage from "./pages/teacher/ExtractionResultsPage";
+import SyllabusManagementPage from "./pages/teacher/SyllabusManagementPage";
+import BlueprintsPage from "./pages/teacher/BlueprintsPage";
 import TeacherDashboard from "./pages/teacher/TeacherDashboard";
 
 function RootRedirect() {
@@ -59,6 +73,56 @@ export default function App() {
               </ProtectedRoute>
             }
           >
+            {/* 0. SYSTEM ADMINISTRATOR (WEBSITE OWNER) ROUTES */}
+            <Route
+              path="/sysadmin"
+              element={
+                <ProtectedRoute allowedRoles={["System Administrator"]}>
+                  <SysAdminDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/sysadmin/issues"
+              element={
+                <ProtectedRoute allowedRoles={["System Administrator"]}>
+                  <IssueManagementPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/sysadmin/feedback"
+              element={
+                <ProtectedRoute allowedRoles={["System Administrator"]}>
+                  <FeedbackManagementPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/sysadmin/announcements"
+              element={
+                <ProtectedRoute allowedRoles={["System Administrator"]}>
+                  <AnnouncementsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/sysadmin/monitoring"
+              element={
+                <ProtectedRoute allowedRoles={["System Administrator"]}>
+                  <SystemMonitoringPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/sysadmin/settings"
+              element={
+                <ProtectedRoute allowedRoles={["System Administrator"]}>
+                  <SettingsPage />
+                </ProtectedRoute>
+              }
+            />
+
             {/* 1. PLATFORM ADMIN DASHBOARD & ROUTES */}
             <Route
               path="/platform-admin"
@@ -120,6 +184,30 @@ export default function App() {
               }
             />
             <Route
+              path="/platform-admin/report-issue"
+              element={
+                <ProtectedRoute allowedRoles={["Platform Admin"]}>
+                  <ReportIssuePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/platform-admin/feedback"
+              element={
+                <ProtectedRoute allowedRoles={["Platform Admin"]}>
+                  <SendFeedbackPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/platform-admin/updates"
+              element={
+                <ProtectedRoute allowedRoles={["Platform Admin"]}>
+                  <SystemUpdatesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/platform-admin/settings"
               element={
                 <ProtectedRoute allowedRoles={["Platform Admin"]}>
@@ -134,6 +222,14 @@ export default function App() {
               element={
                 <ProtectedRoute allowedRoles={["School Admin"]}>
                   <SchoolAdminDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/school-admin/groups"
+              element={
+                <ProtectedRoute allowedRoles={["School Admin"]}>
+                  <ClassGroupManagementPage />
                 </ProtectedRoute>
               }
             />
@@ -191,6 +287,38 @@ export default function App() {
               }
             />
             <Route
+              path="/teacher/syllabus"
+              element={
+                <ProtectedRoute allowedRoles={["Teacher"]}>
+                  <SyllabusManagementPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/teacher/blueprints"
+              element={
+                <ProtectedRoute allowedRoles={["Teacher"]}>
+                  <BlueprintsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/teacher/create-paper"
+              element={
+                <ProtectedRoute allowedRoles={["Teacher"]}>
+                  <CreateQuestionPaperPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/teacher/create-paper/:paperId"
+              element={
+                <ProtectedRoute allowedRoles={["Teacher"]}>
+                  <CreateQuestionPaperPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/teacher/my-papers"
               element={
                 <ProtectedRoute allowedRoles={["Teacher"]}>
@@ -243,6 +371,14 @@ export default function App() {
               }
             />
             <Route
+              path="/teacher/model-papers"
+              element={
+                <ProtectedRoute allowedRoles={["Teacher"]}>
+                  <ModelExaminationPapersPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/teacher/settings"
               element={
                 <ProtectedRoute allowedRoles={["Teacher"]}>
@@ -257,6 +393,22 @@ export default function App() {
               element={
                 <ProtectedRoute allowedRoles={["HOD"]}>
                   <HodDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/hod/paper-approvals"
+              element={
+                <ProtectedRoute allowedRoles={["HOD"]}>
+                  <HodPaperApprovalsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/hod/model-papers"
+              element={
+                <ProtectedRoute allowedRoles={["HOD"]}>
+                  <ModelExaminationPapersPage />
                 </ProtectedRoute>
               }
             />

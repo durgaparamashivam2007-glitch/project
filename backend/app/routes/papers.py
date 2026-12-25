@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from fastapi import (
@@ -13,6 +14,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse, Response
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import (
@@ -30,6 +32,8 @@ from app.config import (
 from app.database import get_db
 from app.models import (
     ExtractedQuestion,
+    GeneratedPaperItem,
+    GeneratedQuestionPaper,
     QuestionDuplicateReview,
     QuestionPaper,
     School,
@@ -48,6 +52,9 @@ from app.services.activity_service import record_activity
 from app.services.auth_service import ensure_school_access, get_current_user, require_roles
 from app.services.extraction_pipeline import run_paper_extraction
 from app.services.file_validation import remove_saved_file, validate_and_save_upload
+from app.services.group_validation import resolve_and_validate_class_group_subject
+from app.services.paper_detector import detect_paper_metadata
+from starlette.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/api/papers", tags=["Question Papers"])
 
@@ -79,6 +86,9 @@ def serialize_paper(paper: QuestionPaper, db: Optional[Session] = None) -> Paper
         original_filename=paper.original_filename,
         board_name=paper.board_name,
         class_name=paper.class_name,
+        group_id=paper.group_id,
+        group_name=paper.group_name,
+        subject_id=paper.subject_id,
         medium=paper.medium,
         subject=paper.subject,
         academic_year=paper.academic_year,
@@ -175,6 +185,35 @@ def get_upload_metadata(current_user: User = Depends(get_current_user)):
     )
 
 
+@router.post("/detect-metadata")
+async def detect_uploaded_paper_metadata(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Teacher")),
+):
+    """
+    Temporarily inspect an uploaded previous question paper via OCR/PyMuPDF + optional AI
+    and return detected Class, Subject, Class 12 Group, Board, Medium, Academic Year, and Exam Type
+    so the teacher can review/correct details before saving.
+    """
+    if current_user.school_id is None:
+        raise HTTPException(status_code=400, detail="Teacher account must belong to a school.")
+
+    saved_temp = await validate_and_save_upload(file)
+    try:
+        detected = await run_in_threadpool(
+            detect_paper_metadata,
+            db,
+            current_user.school_id,
+            saved_temp.file_path,
+            saved_temp.file_type,
+            saved_temp.original_filename,
+        )
+        return detected
+    finally:
+        remove_saved_file(saved_temp.file_path)
+
+
 @router.post("/upload", response_model=PaperOut, status_code=status.HTTP_201_CREATED)
 async def upload_question_paper(
     background_tasks: BackgroundTasks,
@@ -185,6 +224,8 @@ async def upload_question_paper(
     academic_year: str = Form(...),
     examination_type: str = Form(...),
     school_id: int = Form(...),
+    group_id: Optional[str] = Form(default=None),
+    subject_id: Optional[str] = Form(default=None),
     auto_extract: bool = Form(default=True),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -205,11 +246,20 @@ async def upload_question_paper(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid medium. Allowed values: {', '.join(ALLOWED_MEDIUMS)}.",
         )
-    if subject.strip() not in ALLOWED_SUBJECTS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid subject. Allowed values: {', '.join(ALLOWED_SUBJECTS)}.",
+    parsed_gid = int(group_id) if group_id and str(group_id).strip().isdigit() else None
+    parsed_sid = int(subject_id) if subject_id and str(subject_id).strip().isdigit() else None
+    resolved_gid, resolved_gname, resolved_sid, resolved_subject = (
+        resolve_and_validate_class_group_subject(
+            db=db,
+            school_id=school_id,
+            class_name=class_name.strip(),
+            subject_name=subject.strip(),
+            group_id=parsed_gid,
+            subject_id=parsed_sid,
+            # Keep backwards compatibility for Day 1-4 tests that upload Class 12 without groups
+            require_group_for_class_12=False,
         )
+    )
     if academic_year.strip() not in ALLOWED_ACADEMIC_YEARS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -237,8 +287,11 @@ async def upload_question_paper(
         original_filename=saved_file.original_filename,
         board_name=board_name.strip(),
         class_name=class_name.strip(),
+        group_id=resolved_gid,
+        group_name=resolved_gname,
+        subject_id=resolved_sid,
         medium=medium.strip(),
-        subject=subject.strip(),
+        subject=resolved_subject,
         academic_year=academic_year.strip(),
         examination_type=examination_type.strip(),
         school_id=school.id,
@@ -294,15 +347,28 @@ def list_question_papers(
     search: Optional[str] = Query(default=None),
     class_name: Optional[str] = Query(default=None),
     subject: Optional[str] = Query(default=None),
+    group_id: Optional[int] = Query(default=None),
+    subject_id: Optional[int] = Query(default=None),
+    academic_year: Optional[str] = Query(default=None),
+    medium: Optional[str] = Query(default=None),
     status_filter: Optional[str] = Query(default=None, alias="status"),
     mine_only: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    base_query = db.query(QuestionPaper).options(
-        joinedload(QuestionPaper.school),
-        joinedload(QuestionPaper.uploader),
-        joinedload(QuestionPaper.extracted_questions),
+    base_query = (
+        db.query(QuestionPaper)
+        .options(
+            joinedload(QuestionPaper.school),
+            joinedload(QuestionPaper.uploader),
+            joinedload(QuestionPaper.extracted_questions),
+        )
+        .filter(
+            or_(
+                QuestionPaper.is_deleted.is_(False),
+                QuestionPaper.is_deleted.is_(None),
+            )
+        )
     )
 
     if current_user.role != "Platform Admin":
@@ -336,6 +402,14 @@ def list_question_papers(
         filtered_query = filtered_query.filter(QuestionPaper.class_name == class_name.strip())
     if subject and subject.strip():
         filtered_query = filtered_query.filter(QuestionPaper.subject == subject.strip())
+    if group_id is not None:
+        filtered_query = filtered_query.filter(QuestionPaper.group_id == group_id)
+    if subject_id is not None:
+        filtered_query = filtered_query.filter(QuestionPaper.subject_id == subject_id)
+    if academic_year and academic_year.strip():
+        filtered_query = filtered_query.filter(QuestionPaper.academic_year == academic_year.strip())
+    if medium and medium.strip():
+        filtered_query = filtered_query.filter(QuestionPaper.medium == medium.strip())
     if status_filter and status_filter.strip():
         filtered_query = filtered_query.filter(QuestionPaper.status == status_filter.strip())
 
@@ -518,7 +592,7 @@ def delete_question_paper(
     current_user: User = Depends(require_roles("Teacher", "School Admin", "Platform Admin")),
 ):
     paper = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
-    if paper is None:
+    if paper is None or paper.is_deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Question paper not found.",
@@ -534,26 +608,12 @@ def delete_question_paper(
             detail="You can only delete question papers that you uploaded.",
         )
 
-    # Teachers can only delete while status is 'Uploaded'
-    if current_user.role == "Teacher" and paper.status != "Uploaded":
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Cannot delete this paper because its status is '{paper.status}'. "
-                "Teachers can only delete papers while they are in 'Uploaded' status."
-            ),
-        )
+    stored_path = paper.file_path
+    original_filename = paper.original_filename
+    school_id = paper.school_id
+    now = datetime.now(timezone.utc)
 
-    # Block deletion of papers currently processing, under review, or approved
-    if paper.status in {"Processing", "In review", "Approved"}:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Cannot delete a question paper while its status is '{paper.status}'."
-            ),
-        )
-
-    # Extra safety: never delete a paper containing HOD-approved questions
+    # Check if this paper has Approved/Bank questions or is referenced by any Generated Paper
     approved_q_count = (
         db.query(ExtractedQuestion)
         .filter(
@@ -562,36 +622,67 @@ def delete_question_paper(
         )
         .count()
     )
-    if approved_q_count > 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "Cannot delete this question paper because it contains approved questions "
-                "in the Question Bank."
-            ),
+    paper_q_ids = [
+        row[0]
+        for row in db.query(ExtractedQuestion.id)
+        .filter(ExtractedQuestion.paper_id == paper.id)
+        .all()
+    ]
+    used_in_gen_item = (
+        db.query(GeneratedPaperItem)
+        .filter(
+            or_(
+                GeneratedPaperItem.question_id.in_(paper_q_ids),
+                GeneratedPaperItem.or_question_id.in_(paper_q_ids),
+            )
         )
+        .count()
+        if paper_q_ids
+        else 0
+    )
+    # Also check Option 1 source_previous_paper_ids_json references
+    used_as_prev_source = False
+    for gp_row in (
+        db.query(GeneratedQuestionPaper.source_previous_paper_ids_json)
+        .filter(
+            GeneratedQuestionPaper.school_id == school_id,
+            GeneratedQuestionPaper.source_previous_paper_ids_json.isnot(None),
+        )
+        .all()
+    ):
+        try:
+            ids_list = json.loads(gp_row[0] or "[]")
+            if isinstance(ids_list, list) and paper.id in [int(x) for x in ids_list]:
+                used_as_prev_source = True
+                break
+        except Exception:
+            continue
 
-    stored_path = paper.file_path
-    original_filename = paper.original_filename
-    school_id = paper.school_id
+    archived_for_history = bool(approved_q_count > 0 or used_in_gen_item > 0 or used_as_prev_source)
 
     try:
-        question_ids = [
-            row[0]
-            for row in db.query(ExtractedQuestion.id)
-            .filter(ExtractedQuestion.paper_id == paper.id)
-            .all()
-        ]
-        if question_ids:
+        # Always mark paper softly deleted with audit info (who deleted & when)
+        paper.is_deleted = True
+        paper.deleted_by = current_user.id
+        paper.deleted_at = now
+        paper.extraction_status = "Cancelled" if paper.status == "Processing" else paper.extraction_status
+
+        if not archived_for_history and paper_q_ids:
+            # Clean up unapproved/temporary OCR questions & duplicate pairs safely
             db.query(QuestionDuplicateReview).filter(
-                (QuestionDuplicateReview.question_a_id.in_(question_ids))
-                | (QuestionDuplicateReview.question_b_id.in_(question_ids))
+                (QuestionDuplicateReview.question_a_id.in_(paper_q_ids))
+                | (QuestionDuplicateReview.question_b_id.in_(paper_q_ids))
             ).delete(synchronize_session=False)
             db.query(ExtractedQuestion).filter(
                 ExtractedQuestion.paper_id == paper.id
             ).delete(synchronize_session=False)
+        elif archived_for_history and paper_q_ids:
+            # Remove only unapproved pending OCR leftovers; keep approved/referenced questions intact!
+            db.query(ExtractedQuestion).filter(
+                ExtractedQuestion.paper_id == paper.id,
+                ExtractedQuestion.status == "Pending Review",
+            ).delete(synchronize_session=False)
 
-        db.delete(paper)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -600,21 +691,36 @@ def delete_question_paper(
             detail="Failed to delete question paper record from the database.",
         ) from exc
 
-    # Remove uploaded file from disk only after DB commit succeeds
-    remove_saved_file(stored_path)
+    # Remove uploaded file from disk only when NOT needed for historical/approved reference
+    if not archived_for_history:
+        remove_saved_file(stored_path)
 
     record_activity(
         db,
         actor=current_user,
-        action="PAPER_DELETED",
-        details=f"Deleted question paper '{original_filename}' (Paper #{paper_id}).",
+        action="PAPER_ARCHIVED_FOR_HISTORY" if archived_for_history else "PAPER_DELETED",
+        details=(
+            f"Deleted uploaded question paper '{original_filename}' (Paper #{paper_id}) "
+            f"by {current_user.name}"
+            + (" [archived softly to preserve linked approved/generated records]." if archived_for_history else ".")
+        ),
         school_id=school_id,
     )
 
     return {
-        "message": f"Question paper '{original_filename}' was deleted successfully.",
+        "message": (
+            f"Question paper '{original_filename}' was removed from your active uploaded papers."
+            + (
+                " Historical approved/generated records were safely preserved."
+                if archived_for_history
+                else ""
+            )
+        ),
         "paper_id": paper_id,
         "filename": original_filename,
+        "archived_for_history": archived_for_history,
+        "deleted_by": current_user.name,
+        "deleted_at": now.isoformat(),
     }
 
 

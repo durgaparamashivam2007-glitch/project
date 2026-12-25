@@ -10,6 +10,8 @@ const AuthContext = createContext(null);
 
 export function getDashboardPathForRole(role) {
   switch (role) {
+    case "System Administrator":
+      return "/sysadmin";
     case "Platform Admin":
       return "/platform-admin";
     case "School Admin":
@@ -66,8 +68,14 @@ export function AuthProvider({ children }) {
     setUser(null);
   }
 
+  function updateUser(nextUser) {
+    if (nextUser) {
+      setUser(nextUser);
+    }
+  }
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

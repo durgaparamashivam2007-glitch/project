@@ -185,6 +185,7 @@ export default function LoginPage() {
           </form>
 
           <div className="role-chips" aria-label="Supported Roles">
+            <span className="role-chip">System Administrator</span>
             <span className="role-chip">Platform Admin</span>
             <span className="role-chip">School Admin</span>
             <span className="role-chip">Teacher</span>

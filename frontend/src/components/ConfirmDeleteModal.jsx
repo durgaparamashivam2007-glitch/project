@@ -20,22 +20,10 @@ export function getDeleteEligibility(paper, user) {
         reason: "You can only delete question papers that you uploaded.",
       };
     }
-    if (paper.status !== "Uploaded") {
-      return {
-        canDelete: false,
-        reason: `Cannot delete while status is '${paper.status}'. Teachers can only delete papers in 'Uploaded' status.`,
-      };
-    }
     return { canDelete: true, reason: "" };
   }
 
   if (["School Admin", "Platform Admin"].includes(user.role)) {
-    if (["Processing", "In review", "Approved"].includes(paper.status)) {
-      return {
-        canDelete: false,
-        reason: `Cannot delete a question paper while its status is '${paper.status}'.`,
-      };
-    }
     return { canDelete: true, reason: "" };
   }
 
@@ -89,7 +77,8 @@ export default function ConfirmDeleteModal({
 
         <div className="modal-body">
           <p style={{ marginTop: 0, fontSize: 15, fontWeight: 500 }}>
-            Are you sure you want to delete this question paper?
+            Are you sure you want to delete this uploaded question paper? This
+            action will remove the paper from your active uploaded papers.
           </p>
 
           <div
@@ -120,11 +109,13 @@ export default function ConfirmDeleteModal({
               marginTop: 12,
               marginBottom: 0,
               fontSize: 12.5,
-              color: "var(--danger)",
+              color: "#475569",
             }}
           >
-            This permanently deletes the uploaded file from storage and removes
-            its database record.
+            Unapproved OCR extraction records will be cleared and any pending
+            processing will stop. If this paper already has approved Question
+            Bank items or linked generated papers, historical records will be
+            safely preserved.
           </p>
         </div>
 

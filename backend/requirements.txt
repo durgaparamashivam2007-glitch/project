@@ -20,3 +20,10 @@ rapidocr-onnxruntime>=1.2.3
 # paddlepaddle>=2.6.0
 # paddleocr>=2.8.0
 # pix2text>=1.1.0
+
+# Day 4 PDF & DOCX Export
+reportlab>=4.2.0
+python-docx>=1.1.2
+
+# AI Syllabus Question Generation (Google Gemini official SDK)
+google-genai>=1.0.0

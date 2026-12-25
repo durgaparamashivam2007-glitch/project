@@ -39,6 +39,8 @@ class UserOut(BaseModel):
     name: str
     email: str
     role: str
+    phone_number: Optional[str] = None
+    pending_email: Optional[str] = None
     school_id: Optional[int] = None
     school_name: Optional[str] = None
     created_at: datetime
@@ -80,6 +82,9 @@ class PaperOut(BaseModel):
     original_filename: str
     board_name: str
     class_name: str
+    group_id: Optional[int] = None
+    group_name: Optional[str] = None
+    subject_id: Optional[int] = None
     medium: str
     subject: str
     academic_year: str
@@ -150,6 +155,7 @@ class ExtractedQuestionOut(BaseModel):
     paper_id: int
     paper_name: str
     class_name: str
+    group_name: Optional[str] = None
     subject: str
     academic_year: str
     school_id: int
@@ -171,6 +177,11 @@ class ExtractedQuestionOut(BaseModel):
     ai_suggested_topic: Optional[str] = None
     ai_difficulty: Optional[str] = None
     status: str
+    verification_flag: str = "Clear"
+    doubtful_reasons: list[str] = []
+    teacher_verified_by_name: Optional[str] = None
+    teacher_verified_at: Optional[datetime] = None
+    teacher_verification_note: Optional[str] = None
     teacher_notes: Optional[str] = None
     submitted_by_name: Optional[str] = None
     submitted_at: Optional[datetime] = None
@@ -272,6 +283,11 @@ class QuestionBankFiltersOut(BaseModel):
     academic_years: list[str]
 
 
+class TeacherVerifyQuestionRequest(BaseModel):
+    decision: str = Field(..., pattern="^(Approved|Rejected)$")
+    note: Optional[str] = Field(default=None, max_length=1000)
+
+
 class QuestionApproveRequest(BaseModel):
     comment: Optional[str] = Field(default=None, max_length=1000)
 
@@ -330,10 +346,152 @@ class SubjectApprovalSummaryOut(BaseModel):
 
 class HodOverviewOut(BaseModel):
     school_name: Optional[str] = None
-    pending_reviews: int
+    pending_reviews: int = 0
     submitted_reviews: int = 0
-    approved_questions: int
-    rejected_questions: int
-    total_questions: int
-    approval_rate: float
-    subject_breakdown: list[SubjectApprovalSummaryOut]
+    approved_questions: int = 0
+    rejected_questions: int = 0
+    total_questions: int = 0
+    approval_rate: float = 0.0
+    subject_breakdown: list[SubjectApprovalSummaryOut] = []
+    # Newly Generated Question Paper Approval metrics (HOD's primary workflow)
+    pending_paper_approvals: int = 0
+    returned_papers: int = 0
+    approved_papers: int = 0
+    rejected_papers: int = 0
+    total_generated_papers: int = 0
+    paper_approval_rate: float = 0.0
+
+
+# Day 4: Generated Question Paper & Blueprint Schemas
+class GeneratedPaperItemIn(BaseModel):
+    question_id: int
+    or_question_id: Optional[int] = None
+
+
+class GeneratedPaperSectionIn(BaseModel):
+    section_name: str = Field(..., min_length=1, max_length=120)
+    question_type: str = Field(..., min_length=2, max_length=60)
+    num_questions: int = Field(..., ge=1, le=100)
+    marks_per_question: int = Field(..., ge=1, le=50)
+    allow_internal_or: bool = False
+    allow_duplicates: bool = False
+    items: list[GeneratedPaperItemIn] = []
+
+
+class GeneratedPaperCreateRequest(BaseModel):
+    board_name: str = Field(..., min_length=3, max_length=150)
+    class_name: str = Field(..., min_length=2, max_length=50)
+    medium: str = Field(..., min_length=2, max_length=50)
+    subject: str = Field(..., min_length=2, max_length=100)
+    exam_name: str = Field(..., min_length=2, max_length=200)
+    paper_heading: Optional[str] = Field(default=None, max_length=250)
+    school_name_heading: Optional[str] = Field(default=None, max_length=200)
+    academic_year: str = Field(..., min_length=4, max_length=20)
+    exam_date: Optional[str] = Field(default=None, max_length=30)
+    duration: str = Field(..., min_length=1, max_length=60)
+    max_marks: int = Field(..., ge=1, le=500)
+    instructions: Optional[str] = None
+    include_shared_bank: bool = False
+    sections: list[GeneratedPaperSectionIn] = Field(..., min_length=1)
+
+
+class GeneratedPaperUpdateRequest(BaseModel):
+    exam_name: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    paper_heading: Optional[str] = Field(default=None, min_length=2, max_length=250)
+    school_name_heading: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    exam_date: Optional[str] = Field(default=None, max_length=30)
+    duration: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    max_marks: Optional[int] = Field(default=None, ge=1, le=500)
+    instructions: Optional[str] = None
+    include_shared_bank: bool = False
+    sections: Optional[list[GeneratedPaperSectionIn]] = None
+
+
+class SectionMarksSummaryOut(BaseModel):
+    section_name: str
+    question_type: str
+    expected_count: int
+    selected_count: int
+    marks_per_question: int
+    blueprint_total_marks: int
+    selected_total_marks: int
+    valid: bool
+    errors: list[str] = []
+
+
+class MarksValidationOut(BaseModel):
+    valid: bool
+    max_marks: int
+    blueprint_total_marks: int
+    selected_total_marks: int
+    section_summaries: list[SectionMarksSummaryOut] = []
+    errors: list[str] = []
+
+
+class GeneratedPaperItemOut(BaseModel):
+    id: int
+    sequential_number: int
+    marks: int
+    question: ExtractedQuestionOut
+    or_question: Optional[ExtractedQuestionOut] = None
+
+
+class GeneratedPaperSectionOut(BaseModel):
+    id: int
+    section_order: int
+    section_name: str
+    question_type: str
+    num_questions: int
+    marks_per_question: int
+    allow_internal_or: bool
+    allow_duplicates: bool
+    section_total_marks: int
+    items: list[GeneratedPaperItemOut] = []
+
+
+class GeneratedPaperSummaryOut(BaseModel):
+    id: int
+    school_id: int
+    school_name: str
+    created_by_name: str
+    board_name: str
+    class_name: str
+    medium: str
+    subject: str
+    exam_name: str
+    paper_heading: str
+    academic_year: str
+    exam_date: Optional[str] = None
+    duration: str
+    max_marks: int
+    calculated_total_marks: int
+    marks_valid: bool
+    section_count: int
+    question_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class GeneratedPaperDetailOut(BaseModel):
+    id: int
+    school_id: int
+    school_name: str
+    created_by_name: str
+    board_name: str
+    class_name: str
+    medium: str
+    subject: str
+    exam_name: str
+    paper_heading: str
+    school_name_heading: str
+    academic_year: str
+    exam_date: Optional[str] = None
+    duration: str
+    max_marks: int
+    instructions: str
+    calculated_total_marks: int
+    marks_valid: bool
+    sections: list[GeneratedPaperSectionOut] = []
+    validation: MarksValidationOut
+    created_at: datetime
+    updated_at: datetime

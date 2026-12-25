@@ -6,6 +6,7 @@ from app.database import SessionLocal
 from app.models import ExtractedQuestion, QuestionPaper, User
 from app.services.activity_service import record_activity
 from app.services.ocr_service import OCRExtractionError, extract_document
+from app.services.ocr_quality import assess_question_quality
 from app.services.question_parser import parse_questions_from_pages
 
 
@@ -22,8 +23,8 @@ def run_paper_extraction(paper_id: int, actor_id: int | None = None) -> dict:
     db: Session = SessionLocal()
     try:
         paper = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
-        if paper is None:
-            return {"ok": False, "error": f"Question paper #{paper_id} not found."}
+        if paper is None or paper.is_deleted:
+            return {"ok": False, "error": f"Question paper #{paper_id} was deleted or not found."}
 
         actor = db.query(User).filter(User.id == actor_id).first() if actor_id else None
 
@@ -67,6 +68,11 @@ def run_paper_extraction(paper_id: int, actor_id: int | None = None) -> dict:
             )
             return {"ok": False, "error": paper.extraction_error, "question_count": 0}
 
+        # Re-check in case the teacher deleted the paper while OCR was running
+        db.refresh(paper)
+        if paper.is_deleted:
+            return {"ok": False, "error": "Processing cancelled because the paper was deleted."}
+
         # Step 3: Remove previous Pending Review questions on re-extraction (never touch Approved!)
         db.query(ExtractedQuestion).filter(
             ExtractedQuestion.paper_id == paper.id,
@@ -74,8 +80,22 @@ def run_paper_extraction(paper_id: int, actor_id: int | None = None) -> dict:
         ).delete()
 
         # Step 4: Store extracted questions in exact original order with status='Pending Review'
+        #         and real Clear / Doubtful OCR quality flags for Teacher verification
         now = datetime.now(timezone.utc)
+        seen_numbers: set[str] = set()
+        doubtful_count = 0
         for q in parsed_questions:
+            v_flag, d_reasons = assess_question_quality(
+                question_number=q.question_number,
+                question_text=q.question_text,
+                question_type=q.question_type,
+                marks=q.marks,
+                options=q.options,
+                extraction_source=q.extraction_source,
+                seen_numbers=seen_numbers,
+            )
+            if v_flag == "Doubtful":
+                doubtful_count += 1
             db.add(
                 ExtractedQuestion(
                     paper_id=paper.id,
@@ -97,6 +117,8 @@ def run_paper_extraction(paper_id: int, actor_id: int | None = None) -> dict:
                     else None,
                     extraction_source=q.extraction_source,
                     status="Pending Review",
+                    verification_flag=v_flag,
+                    doubtful_reasons_json=json.dumps(d_reasons) if d_reasons else None,
                     updated_at=now,
                     created_at=now,
                 )

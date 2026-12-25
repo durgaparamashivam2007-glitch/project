@@ -2,11 +2,15 @@ import json
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.models import (
     ExtractedQuestion,
+    GeneratedQuestionPaper,
+    QuestionBankRemovalLog,
     QuestionDuplicateReview,
     QuestionPaper,
     SchoolSharingPolicy,
@@ -29,10 +33,12 @@ from app.schemas import (
     QuestionSplitRequest,
     SubjectApprovalSummaryOut,
     TeacherOverviewOut,
+    TeacherVerifyQuestionRequest,
 )
 from app.services.activity_service import record_activity
 from app.services.auth_service import ensure_school_access, require_roles
 from app.services.duplicate_detector import compute_question_similarity
+from app.services.ocr_quality import assess_question_quality
 
 router = APIRouter(prefix="/api", tags=["Questions & Role Workflows"])
 
@@ -53,6 +59,7 @@ def _load_question(db: Session, question_id: int) -> Optional[ExtractedQuestion]
         .options(
             joinedload(ExtractedQuestion.paper),
             joinedload(ExtractedQuestion.school),
+            joinedload(ExtractedQuestion.teacher_verifier),
             joinedload(ExtractedQuestion.submitter),
             joinedload(ExtractedQuestion.reviewer),
         )
@@ -84,12 +91,14 @@ def serialize_question(q: ExtractedQuestion) -> ExtractedQuestionOut:
         if isinstance(item, dict)
     ]
     math_items = [str(x) for x in _safe_json_list(q.math_expressions_json)]
+    doubtful_reasons = [str(x) for x in _safe_json_list(q.doubtful_reasons_json)]
 
     return ExtractedQuestionOut(
         id=q.id,
         paper_id=q.paper_id,
         paper_name=q.paper.original_filename if q.paper else f"Paper #{q.paper_id}",
         class_name=q.paper.class_name if q.paper else "-",
+        group_name=q.paper.group_name if q.paper else None,
         subject=q.paper.subject if q.paper else "-",
         academic_year=q.paper.academic_year if q.paper else "-",
         school_id=q.school_id,
@@ -111,6 +120,11 @@ def serialize_question(q: ExtractedQuestion) -> ExtractedQuestionOut:
         ai_suggested_topic=q.ai_suggested_topic,
         ai_difficulty=q.ai_difficulty,
         status=q.status,
+        verification_flag=q.verification_flag or "Clear",
+        doubtful_reasons=doubtful_reasons,
+        teacher_verified_by_name=q.teacher_verifier.name if q.teacher_verifier else None,
+        teacher_verified_at=q.teacher_verified_at,
+        teacher_verification_note=q.teacher_verification_note,
         teacher_notes=q.teacher_notes,
         submitted_by_name=q.submitter.name if q.submitter else None,
         submitted_at=q.submitted_at,
@@ -214,21 +228,40 @@ def get_hod_overview(
         for subj, counts in sorted(by_subject.items())
     ]
 
+    gen_papers = (
+        db.query(GeneratedQuestionPaper)
+        .filter(GeneratedQuestionPaper.school_id == current_user.school_id)
+        .all()
+    )
+    gp_pending = sum(1 for gp in gen_papers if (gp.paper_status or "Draft") == "Pending HOD Approval")
+    gp_returned = sum(1 for gp in gen_papers if (gp.paper_status or "Draft") == "Returned for Correction")
+    gp_approved = sum(1 for gp in gen_papers if (gp.paper_status or "Draft") == "Approved")
+    gp_rejected = sum(1 for gp in gen_papers if (gp.paper_status or "Draft") == "Rejected")
+    gp_decided = gp_approved + gp_rejected
+    gp_rate = round((gp_approved / gp_decided) * 100, 1) if gp_decided > 0 else 0.0
+
     return HodOverviewOut(
         school_name=current_user.school.school_name if current_user.school else None,
-        pending_reviews=submitted_count + pending_count,
-        submitted_reviews=submitted_count,
+        pending_reviews=gp_pending,
+        submitted_reviews=gp_pending,
         approved_questions=approved_count,
         rejected_questions=rejected_count,
         total_questions=len(questions),
-        approval_rate=approval_rate,
+        approval_rate=gp_rate,
         subject_breakdown=breakdown,
+        pending_paper_approvals=gp_pending,
+        returned_papers=gp_returned,
+        approved_papers=gp_approved,
+        rejected_papers=gp_rejected,
+        total_generated_papers=len(gen_papers),
+        paper_approval_rate=gp_rate,
     )
 
 
 @router.get("/questions", response_model=list[ExtractedQuestionOut])
 def list_extracted_questions(
     status_filter: Optional[str] = Query(default=None, alias="status"),
+    verification_flag: Optional[str] = Query(default=None),
     paper_id: Optional[int] = Query(default=None),
     subject: Optional[str] = Query(default=None),
     class_name: Optional[str] = Query(default=None),
@@ -239,6 +272,7 @@ def list_extracted_questions(
     query = db.query(ExtractedQuestion).options(
         joinedload(ExtractedQuestion.paper),
         joinedload(ExtractedQuestion.school),
+        joinedload(ExtractedQuestion.teacher_verifier),
         joinedload(ExtractedQuestion.submitter),
         joinedload(ExtractedQuestion.reviewer),
     )
@@ -253,6 +287,9 @@ def list_extracted_questions(
 
     if status_filter and status_filter.strip():
         query = query.filter(ExtractedQuestion.status == status_filter.strip())
+
+    if verification_flag and verification_flag.strip():
+        query = query.filter(ExtractedQuestion.verification_flag == verification_flag.strip())
 
     if search and search.strip():
         pattern = f"%{search.strip()}%"
@@ -379,10 +416,21 @@ def edit_extracted_question(
     if payload.teacher_notes is not None:
         question.teacher_notes = payload.teacher_notes.strip() or None
 
-    # Saving teacher edits keeps/returns question to 'Pending Review' until explicitly submitted to HOD
-    if question.status in {"Rejected", "Approved"}:
-        question.status = "Pending Review"
-    elif question.status == "Submitted":
+    # Re-evaluate OCR quality flags after teacher edit
+    opts_parsed = _safe_json_list(question.options_json)
+    v_flag, d_reasons = assess_question_quality(
+        question_number=question.question_number,
+        question_text=question.question_text,
+        question_type=question.question_type,
+        marks=question.marks,
+        options=opts_parsed,
+        extraction_source="Teacher Edited",
+    )
+    question.verification_flag = v_flag
+    question.doubtful_reasons_json = json.dumps(d_reasons) if d_reasons else None
+
+    # Saving teacher edits keeps question in 'Pending Review' until Teacher verifies & accepts it
+    if question.status in {"Rejected", "Approved", "Submitted"}:
         question.status = "Pending Review"
     question.updated_at = datetime.now(timezone.utc)
     db.commit()
@@ -393,10 +441,107 @@ def edit_extracted_question(
         db,
         actor=current_user,
         action="QUESTION_EDITED",
-        details=f"Saved corrections for {loaded.question_number} in '{loaded.paper.original_filename}'.",
+        details=f"Saved corrections for digitised {loaded.question_number} in '{loaded.paper.original_filename}'.",
         school_id=loaded.school_id,
     )
     return serialize_question(loaded)
+
+
+@router.post("/questions/{question_id}/teacher-verify", response_model=ExtractedQuestionOut)
+def teacher_verify_digitised_question(
+    question_id: int,
+    payload: TeacherVerifyQuestionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Teacher")),
+):
+    """
+    Digitisation Verification (Teacher Responsibility ONLY).
+    Teachers inspect OCR-extracted questions (especially Doubtful ones) against the original
+    uploaded image/PDF, correct them if needed, and Accept ('Approved') or Reject ('Rejected').
+    Digitised questions are NOT sent to the HOD approval queue.
+    """
+    question = _load_question(db, question_id)
+    if question is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found.")
+    ensure_school_access(current_user, question.school_id)
+
+    now = datetime.now(timezone.utc)
+    question.status = payload.decision
+    question.teacher_verified_by = current_user.id
+    question.teacher_verified_at = now
+    question.teacher_verification_note = (payload.note or "").strip() or None
+    if payload.decision == "Approved":
+        question.verification_flag = "Clear"
+        question.doubtful_reasons_json = None
+    question.updated_at = now
+    db.commit()
+
+    loaded = _load_question(db, question.id)
+    action = (
+        "DIGITISED_QUESTION_VERIFIED"
+        if payload.decision == "Approved"
+        else "DIGITISED_QUESTION_REJECTED"
+    )
+    record_activity(
+        db,
+        actor=current_user,
+        action=action,
+        details=(
+            f"Teacher verified digitised {loaded.question_number} from '{loaded.paper.original_filename}' "
+            f"as {payload.decision}."
+        ),
+        school_id=loaded.school_id,
+    )
+    return serialize_question(loaded)
+
+
+@router.post("/papers/{paper_id}/questions/teacher-verify-clear")
+def teacher_verify_all_clear_questions(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("Teacher")),
+):
+    """
+    Bulk-accept all CLEAR (non-doubtful) pending digitised questions for a paper so the
+    teacher can focus on manually verifying doubtful OCR questions against the original image.
+    """
+    paper = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if paper is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question paper not found.")
+    ensure_school_access(current_user, paper.school_id)
+
+    clear_qs = (
+        db.query(ExtractedQuestion)
+        .filter(
+            ExtractedQuestion.paper_id == paper.id,
+            ExtractedQuestion.status == "Pending Review",
+            ExtractedQuestion.verification_flag == "Clear",
+        )
+        .all()
+    )
+    if not clear_qs:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pending clear digitised questions found to verify.",
+        )
+
+    now = datetime.now(timezone.utc)
+    for q in clear_qs:
+        q.status = "Approved"
+        q.teacher_verified_by = current_user.id
+        q.teacher_verified_at = now
+        q.teacher_verification_note = "Verified as clear by Teacher."
+        q.updated_at = now
+    db.commit()
+
+    record_activity(
+        db,
+        actor=current_user,
+        action="DIGITISED_CLEAR_BULK_VERIFIED",
+        details=f"Teacher verified {len(clear_qs)} clear digitised questions from '{paper.original_filename}'.",
+        school_id=paper.school_id,
+    )
+    return {"verified_count": len(clear_qs), "paper_id": paper.id}
 
 
 @router.post("/questions/{question_id}/submit", response_model=ExtractedQuestionOut)
@@ -405,34 +550,14 @@ def submit_question_to_hod(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("Platform Admin", "Teacher")),
 ):
-    question = _load_question(db, question_id)
-    if question is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found.")
-
-    ensure_school_access(current_user, question.school_id)
-
-    if question.status == "Approved":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Already approved questions cannot be re-submitted without editing first.",
-        )
-
-    now = datetime.now(timezone.utc)
-    question.status = "Submitted"
-    question.submitted_by = current_user.id
-    question.submitted_at = now
-    question.updated_at = now
-    db.commit()
-
-    loaded = _load_question(db, question.id)
-    record_activity(
-        db,
-        actor=current_user,
-        action="QUESTION_SUBMITTED",
-        details=f"Submitted {loaded.question_number} from '{loaded.paper.original_filename}' to HOD for approval.",
-        school_id=loaded.school_id,
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=(
+            "Uploaded/digitised OCR questions are verified directly by the Teacher "
+            "and are NOT sent to the HOD for approval. Only newly generated question papers "
+            "are submitted to the HOD approval queue."
+        ),
     )
-    return serialize_question(loaded)
 
 
 @router.post("/papers/{paper_id}/questions/submit")
@@ -441,44 +566,13 @@ def submit_all_paper_questions_to_hod(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("Platform Admin", "Teacher")),
 ):
-    paper = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
-    if paper is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question paper not found.")
-
-    ensure_school_access(current_user, paper.school_id)
-
-    to_submit = (
-        db.query(ExtractedQuestion)
-        .filter(
-            ExtractedQuestion.paper_id == paper.id,
-            ExtractedQuestion.status.in_(["Pending Review", "Rejected"]),
-        )
-        .all()
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=(
+            "Uploaded/digitised OCR questions are verified directly by the Teacher "
+            "and are NOT sent to the HOD for approval. Use Teacher Verify instead."
+        ),
     )
-    if not to_submit:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No pending or rejected questions to submit for this paper.",
-        )
-
-    now = datetime.now(timezone.utc)
-    for q in to_submit:
-        q.status = "Submitted"
-        q.submitted_by = current_user.id
-        q.submitted_at = now
-        q.updated_at = now
-
-    paper.status = "In review"
-    db.commit()
-
-    record_activity(
-        db,
-        actor=current_user,
-        action="PAPER_SUBMITTED_TO_HOD",
-        details=f"Submitted {len(to_submit)} reviewed questions from '{paper.original_filename}' to HOD.",
-        school_id=paper.school_id,
-    )
-    return {"submitted_count": len(to_submit), "paper_id": paper.id}
 
 
 @router.post("/questions/{question_id}/split", response_model=list[ExtractedQuestionOut])
@@ -688,6 +782,7 @@ def reorder_paper_questions(
         .options(
             joinedload(ExtractedQuestion.paper),
             joinedload(ExtractedQuestion.school),
+            joinedload(ExtractedQuestion.teacher_verifier),
             joinedload(ExtractedQuestion.submitter),
             joinedload(ExtractedQuestion.reviewer),
         )
@@ -769,6 +864,116 @@ def reject_question(
     return serialize_question(loaded)
 
 
+class BankRemoveRequest(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+@router.post("/questions/{question_id}/remove-from-bank")
+def remove_question_from_bank(
+    question_id: int,
+    payload: Optional[BankRemoveRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("HOD", "Platform Admin")),
+):
+    """
+    Soft-remove (archive) a question from the active Approved Question Bank.
+    - Preserves the original ExtractedQuestion row and source paper for historical reference.
+    - Never alters any existing GeneratedQuestionPaper that already references this question.
+    - Records an audit entry in question_bank_removal_logs.
+    """
+    question = _load_question(db, question_id)
+    if question is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found.")
+
+    ensure_school_access(current_user, question.school_id)
+
+    if question.status != "Approved":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only questions in the Approved Question Bank can be removed from the bank.",
+        )
+    if question.removed_from_bank:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This question has already been removed from the active Question Bank.",
+        )
+
+    reason = (payload.reason or "").strip() if payload else ""
+    now = datetime.now(timezone.utc)
+    question.removed_from_bank = True
+    question.removed_from_bank_by = current_user.id
+    question.removed_from_bank_at = now
+    question.removed_from_bank_reason = reason or None
+    question.updated_at = now
+
+    log_entry = QuestionBankRemovalLog(
+        question_id=question.id,
+        school_id=question.school_id,
+        removed_by=current_user.id,
+        reason=reason or None,
+        removed_at=now,
+    )
+    db.add(log_entry)
+    db.commit()
+
+    record_activity(
+        db,
+        actor=current_user,
+        action="QUESTION_REMOVED_FROM_BANK",
+        details=(
+            f"Removed {question.question_number} (Q#{question.id}) from Approved Question Bank"
+            + (f": {reason}" if reason else ".")
+        ),
+        school_id=question.school_id,
+    )
+    return {
+        "message": f"Question {question.question_number} removed from the active Question Bank.",
+        "question_id": question.id,
+        "removed_at": now.isoformat(),
+        "removed_by": current_user.name,
+        "reason": reason or None,
+    }
+
+
+@router.get("/questions/bank/removal-history")
+def list_bank_removal_history(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("HOD", "School Admin", "Platform Admin")),
+):
+    query = db.query(QuestionBankRemovalLog).options(
+        joinedload(QuestionBankRemovalLog.question).joinedload(ExtractedQuestion.paper),
+        joinedload(QuestionBankRemovalLog.remover),
+    )
+    if current_user.role != "Platform Admin":
+        if current_user.school_id is None:
+            return []
+        query = query.filter(QuestionBankRemovalLog.school_id == current_user.school_id)
+
+    rows = query.order_by(
+        QuestionBankRemovalLog.removed_at.desc(), QuestionBankRemovalLog.id.desc()
+    ).all()
+    return [
+        {
+            "id": r.id,
+            "question_id": r.question_id,
+            "question_number": r.question.question_number if r.question else f"Q#{r.question_id}",
+            "question_text_preview": (
+                (r.question.question_text or "")[:160] if r.question else ""
+            ),
+            "paper_id": r.question.paper_id if r.question else None,
+            "paper_name": (
+                r.question.paper.original_filename
+                if (r.question and r.question.paper)
+                else "-"
+            ),
+            "removed_by_name": r.remover.name if r.remover else "Unknown User",
+            "reason": r.reason,
+            "removed_at": r.removed_at,
+        }
+        for r in rows
+    ]
+
+
 def _get_allowed_bank_school_ids(db: Session, current_user: User, include_shared: bool) -> Optional[set[int]]:
     if current_user.role == "Platform Admin":
         return None
@@ -801,7 +1006,13 @@ def get_question_bank_filters(
     query = (
         db.query(ExtractedQuestion)
         .options(joinedload(ExtractedQuestion.paper))
-        .filter(ExtractedQuestion.status == "Approved")
+        .filter(
+            ExtractedQuestion.status == "Approved",
+            or_(
+                ExtractedQuestion.removed_from_bank.is_(False),
+                ExtractedQuestion.removed_from_bank.is_(None),
+            ),
+        )
     )
     if allowed_ids is not None:
         if not allowed_ids:
@@ -851,10 +1062,17 @@ def list_question_bank(
         .options(
             joinedload(ExtractedQuestion.paper),
             joinedload(ExtractedQuestion.school),
+            joinedload(ExtractedQuestion.teacher_verifier),
             joinedload(ExtractedQuestion.submitter),
             joinedload(ExtractedQuestion.reviewer),
         )
-        .filter(ExtractedQuestion.status == "Approved")
+        .filter(
+            ExtractedQuestion.status == "Approved",
+            or_(
+                ExtractedQuestion.removed_from_bank.is_(False),
+                ExtractedQuestion.removed_from_bank.is_(None),
+            ),
+        )
     )
 
     if allowed_ids is not None:
