@@ -307,6 +307,7 @@ export function AISyllabusFromBlueprintPanel({ initialBlueprintId, onCreated }) 
 
   async function handleGenerate(e) {
     e.preventDefault();
+    if (generating) return;
     setError("");
     if (isClass12 && !groupId) {
       setError("Please select a Class 12 academic group.");
@@ -387,8 +388,19 @@ export function AISyllabusFromBlueprintPanel({ initialBlueprintId, onCreated }) 
             style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}
           >
             <span>{error}</span>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={loadOptions}>
-              Retry
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={generating}
+              onClick={(e) => {
+                if (syllabusId && selectedBlueprint) {
+                  handleGenerate(e);
+                } else {
+                  loadOptions();
+                }
+              }}
+            >
+              {syllabusId && selectedBlueprint ? "Retry Generation" : "Retry"}
             </button>
           </div>
         )}
@@ -532,6 +544,12 @@ export function AISyllabusFromBlueprintPanel({ initialBlueprintId, onCreated }) 
                 ? `Generate ${selectedBlueprint.max_marks}-Mark Paper Using Gemini AI`
                 : "Generate Question Paper Using Gemini AI"}
             </button>
+            {generating && (
+              <div style={{ fontSize: 12.5, color: "#475569", marginTop: 8 }}>
+                Contacting Google Gemini AI with your selected syllabus and
+                blueprint. This usually takes 10–30 seconds — please wait...
+              </div>
+            )}
           </div>
         </form>
       </div>
@@ -656,7 +674,7 @@ export function ManualFromBlueprintPanel({ initialBlueprintId, onCreated }) {
   return (
     <div className="card" style={{ marginBottom: 20 }}>
       <div className="card-header">
-        <h2>Option 3: Manual Creation (Using Saved Blueprint)</h2>
+        <h2>Manual: Create From Scratch (Using Saved Blueprint)</h2>
         <Link to="/teacher/blueprints" className="btn btn-secondary btn-sm">
           Open Blueprint Management
         </Link>

@@ -48,6 +48,11 @@ export default function SyllabusManagementPage() {
   const [editUnits, setEditUnits] = useState([]);
   const [saving, setSaving] = useState(false);
 
+  // Quick Edit Title modal state (lightweight rename without resending chapters)
+  const [renamingSyl, setRenamingSyl] = useState(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renamingBusy, setRenamingBusy] = useState(false);
+
   async function loadAll() {
     setLoading(true);
     try {
@@ -180,6 +185,10 @@ export default function SyllabusManagementPage() {
 
   async function handleSaveEdits() {
     if (!active) return;
+    if (!editTitle.trim()) {
+      setError("Syllabus title cannot be empty.");
+      return;
+    }
     setSaving(true);
     setError("");
     setSuccess("");
@@ -208,6 +217,49 @@ export default function SyllabusManagementPage() {
       setError(err.message || "Failed to save syllabus edits.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openRenameModal(syl) {
+    setError("");
+    setSuccess("");
+    setRenamingSyl(syl);
+    setRenameValue(syl.title || "");
+  }
+
+  async function handleRenameSubmit(e) {
+    e.preventDefault();
+    if (!renamingSyl) return;
+    const cleaned = renameValue.trim();
+    if (!cleaned) {
+      setError("Syllabus title cannot be empty.");
+      return;
+    }
+    setRenamingBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const updated = await updateSyllabus(renamingSyl.id, { title: cleaned });
+      setSyllabuses((prev) =>
+        prev.map((s) =>
+          s.id === updated.id
+            ? { ...s, title: updated.title, updated_at: updated.updated_at }
+            : s
+        )
+      );
+      if (active?.id === updated.id) {
+        setActive((prev) =>
+          prev ? { ...prev, title: updated.title, updated_at: updated.updated_at } : prev
+        );
+        setEditTitle(updated.title);
+      }
+      setRenamingSyl(null);
+      setRenameValue("");
+      setSuccess(`Syllabus title updated to '${updated.title}'.`);
+    } catch (err) {
+      setError(err.message || "Failed to update syllabus title.");
+    } finally {
+      setRenamingBusy(false);
     }
   }
 
@@ -507,6 +559,13 @@ export default function SyllabusManagementPage() {
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                           <button
                             type="button"
+                            className="btn btn-primary"
+                            onClick={() => openRenameModal(s)}
+                          >
+                            Edit Title
+                          </button>
+                          <button
+                            type="button"
                             className="btn btn-secondary"
                             onClick={() => openEditor(s)}
                           >
@@ -553,6 +612,59 @@ export default function SyllabusManagementPage() {
           )}
         </div>
       </div>
+
+      {renamingSyl && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-panel" style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <h3>Edit Syllabus Title</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={renamingBusy}
+                onClick={() => setRenamingSyl(null)}
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={handleRenameSubmit}>
+              <div className="modal-body">
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label htmlFor="rename-syllabus-title">Syllabus Title</label>
+                  <input
+                    id="rename-syllabus-title"
+                    type="text"
+                    className="form-control"
+                    required
+                    maxLength={200}
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    disabled={renamingBusy}
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={renamingBusy}
+                  onClick={() => setRenamingSyl(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={renamingBusy}
+                >
+                  {renamingBusy ? "Saving..." : "Save Title"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {active && (
         <div className="card">

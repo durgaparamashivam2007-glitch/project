@@ -354,7 +354,10 @@ def update_syllabus(
         raise HTTPException(status_code=403, detail="You can only edit your own uploaded syllabuses.")
 
     if payload.title is not None:
-        syl.title = payload.title.strip()[:200]
+        cleaned_title = payload.title.strip()
+        if not cleaned_title:
+            raise HTTPException(status_code=400, detail="Syllabus title cannot be empty.")
+        syl.title = cleaned_title[:200]
     if payload.raw_text is not None:
         syl.raw_text = payload.raw_text
     if payload.units is not None:

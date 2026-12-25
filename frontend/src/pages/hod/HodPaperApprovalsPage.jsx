@@ -26,9 +26,9 @@ function statusBadgeClass(status) {
 
 function modeLabel(mode) {
   if (mode === "previous_papers") return "Option 1: Previous Papers (AI)";
-  if (mode === "question_bank") return "Option 2: Approved Question Bank";
-  if (mode === "ai_syllabus") return "Option 3: Syllabus & Blueprint (AI)";
-  if (mode === "manual") return "Manual Creation";
+  if (mode === "ai_syllabus") return "Option 2: Syllabus & Blueprint (AI)";
+  if (mode === "manual") return "Manual: Create From Scratch";
+  if (mode === "question_bank") return "Legacy: Question Bank Paper";
   return mode || "Standard";
 }
 

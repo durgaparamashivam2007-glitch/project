@@ -100,9 +100,9 @@ export default function HodDashboard() {
             from all three generation methods:
           </p>
           <ul style={{ marginBottom: 0, fontSize: 13.5, color: "#334155" }}>
-            <li><strong>Option 1:</strong> Previous Question Paper-Based Generation</li>
-            <li><strong>Option 2:</strong> Select Approved Questions</li>
-            <li><strong>Option 3:</strong> Syllabus and Blueprint-Based Generation</li>
+            <li><strong>Option 1:</strong> Previous Papers (AI)</li>
+            <li><strong>Option 2:</strong> Syllabus &amp; Blueprint (AI)</li>
+            <li><strong>Manual:</strong> Create From Scratch</li>
           </ul>
           <p style={{ marginBottom: 0, marginTop: 10, fontSize: 12.5, color: "#64748b" }}>
             Note: OCR extraction review and doubtful digitised question verification

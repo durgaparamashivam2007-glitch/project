@@ -169,19 +169,32 @@ def _classify_gemini_error(exc: Exception, model: str, secret_key: str) -> AIPro
             "Google Gemini API quota or rate limit exceeded. Wait a moment or check your billing/quota limits.",
             status_code=429,
         )
+    if "unavailable" in low or "high demand" in low or "overloaded" in low or "503" in low:
+        return AIProviderUnavailableError(
+            f"Google Gemini ({model}) is temporarily experiencing high demand. Please wait a few seconds and click Retry.",
+            status_code=503,
+        )
     if "not found" in low or "not supported" in low or "404" in low:
         return AIProviderUnavailableError(
             f"Gemini model '{model}' is not available or unsupported. Set GEMINI_MODEL=gemini-3.5-flash-lite in backend/.env.",
             status_code=400,
         )
-    if any(tok in low for tok in ("timeout", "timed out", "connection", "network", "dns", "nodename", "unreachable")):
+    if any(tok in low for tok in ("timeout", "timed out", "deadline", "connection", "network", "dns", "nodename", "unreachable")):
         return AIProviderUnavailableError(
-            "Network error while connecting to Google Gemini API. Check your internet connection and retry.",
+            "Network error or timeout while connecting to Google Gemini API. Please retry.",
             status_code=503,
         )
     return AIProviderUnavailableError(
         f"Google Gemini API error: {raw[:260]}",
         status_code=502,
+    )
+
+
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    low = str(exc or "").lower()
+    return any(
+        tok in low
+        for tok in ("503", "unavailable", "high demand", "overloaded", "deadline", "timed out", "timeout")
     )
 
 
@@ -192,6 +205,8 @@ def _call_gemini_sdk(
     model: str,
     response_schema=None,
 ) -> tuple[dict, str]:
+    import time
+
     try:
         from google import genai
         from google.genai import types
@@ -201,36 +216,77 @@ def _call_gemini_sdk(
             status_code=503,
         ) from exc
 
-    try:
-        client = genai.Client(api_key=api_key)
-        config_kwargs = {
-            "system_instruction": system_prompt,
-            "temperature": 0.35,
-            "response_mime_type": "application/json",
-        }
-        if response_schema is not None:
-            config_kwargs["response_schema"] = response_schema
+    # Candidate real Gemini models: configured primary first, then live fallback Flash-Lite models
+    candidates: list[str] = []
+    for m in (model, "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"):
+        if m and m not in candidates:
+            candidates.append(m)
 
-        response = client.models.generate_content(
-            model=model,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(**config_kwargs),
-        )
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=55000),
+    )
+    config_kwargs = {
+        "system_instruction": system_prompt,
+        "temperature": 0.35,
+        "response_mime_type": "application/json",
+    }
+    if response_schema is not None:
+        config_kwargs["response_schema"] = response_schema
+    gen_config = types.GenerateContentConfig(**config_kwargs)
 
-        raw_text = getattr(response, "text", None) or ""
-        parsed_obj = getattr(response, "parsed", None)
-        if parsed_obj is not None and hasattr(parsed_obj, "model_dump"):
-            return parsed_obj.model_dump(), f"gemini:{model}"
-        if not raw_text.strip():
-            raise AIProviderUnavailableError(
-                "Google Gemini returned an empty response. Please retry.",
-                status_code=502,
-            )
-        return _extract_json_block(raw_text), f"gemini:{model}"
-    except AIProviderUnavailableError:
-        raise
-    except Exception as exc:
-        raise _classify_gemini_error(exc, model, api_key) from exc
+    last_exc: Optional[Exception] = None
+    last_model = model
+
+    for cand_model in candidates:
+        max_attempts = 2 if cand_model == model else 1
+        for attempt in range(max_attempts):
+            try:
+                response = client.models.generate_content(
+                    model=cand_model,
+                    contents=user_prompt,
+                    config=gen_config,
+                )
+                raw_text = getattr(response, "text", None) or ""
+                parsed_obj = getattr(response, "parsed", None)
+                if parsed_obj is not None and hasattr(parsed_obj, "model_dump"):
+                    return parsed_obj.model_dump(), f"gemini:{cand_model}"
+                if not raw_text.strip():
+                    last_exc = AIProviderUnavailableError(
+                        "Google Gemini returned an empty response. Please retry.",
+                        status_code=502,
+                    )
+                    last_model = cand_model
+                    continue
+                return _extract_json_block(raw_text), f"gemini:{cand_model}"
+            except AIProviderUnavailableError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                last_model = cand_model
+                low = str(exc or "").lower()
+                # Never retry auth/key errors
+                if any(tok in low for tok in ("401", "403", "api_key_invalid", "invalid api key", "api key not valid", "permission_denied")):
+                    raise _classify_gemini_error(exc, cand_model, api_key) from exc
+                # If a fallback model isn't found (404), silently advance to next candidate
+                if cand_model != model and any(tok in low for tok in ("404", "not found", "not supported")):
+                    break
+                if _is_transient_gemini_error(exc):
+                    if attempt + 1 < max_attempts:
+                        time.sleep(1.5)
+                        continue
+                    # Move to next fallback Gemini model on 503 / high demand / timeout
+                    break
+                # Non-transient error on primary model
+                raise _classify_gemini_error(exc, cand_model, api_key) from exc
+
+    if isinstance(last_exc, AIProviderUnavailableError):
+        raise last_exc
+    raise _classify_gemini_error(
+        last_exc or RuntimeError("Gemini generation failed"),
+        last_model,
+        api_key,
+    ) from last_exc
 
 
 def _call_openai_compat(

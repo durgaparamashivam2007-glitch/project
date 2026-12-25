@@ -189,16 +189,16 @@ def test_full_day4_generation_marks_validation_and_real_exports(seed_day4_db):
     # 3. Teacher cannot approve own question (403)
     assert request("POST", f"/api/questions/{qs[0]['id']}/approve", json={}, headers=t1).status_code == 403
 
-    # 4. Teacher edits, submits all to HOD; HOD approves all 6
-    assert request("POST", f"/api/papers/{src_paper_id}/questions/submit", headers=t1).status_code == 200
+    # 4. Digitised OCR questions are blocked from HOD submit (400) and verified by Teacher directly
+    assert request("POST", f"/api/papers/{src_paper_id}/questions/submit", headers=t1).status_code == 400
     for q in qs:
-        ar = request(
+        vr = request(
             "POST",
-            f"/api/questions/{q['id']}/approve",
-            json={"comment": "Approved for exam paper."},
-            headers=h1,
+            f"/api/questions/{q['id']}/teacher-verify",
+            json={"decision": "Approved", "note": "Verified against page image."},
+            headers=t1,
         )
-        assert ar.status_code == 200
+        assert vr.status_code == 200
 
     # 5. Mismatched marks paper saves with marks_valid=False and BLOCKS PDF & DOCX exports
     mismatch = request(

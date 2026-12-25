@@ -1,49 +1,27 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import ClassGroupSubjectFields from "../../components/ClassGroupSubjectFields";
 import { formatDateTime } from "../../components/PaperDetailsModal";
-import { useAuth } from "../../context/AuthContext";
 import { CustomPaperPreviewEditor } from "./CustomPaperModes";
 import PreviousPaperGeneratorPanel from "./PreviousPaperGeneratorPanel";
 import {
   AISyllabusFromBlueprintPanel,
   ManualFromBlueprintPanel,
-  SavedBlueprintPicker,
 } from "./SavedBlueprintSelector";
 import {
-  createGeneratedPaper,
   deleteGeneratedPaper,
   downloadGeneratedPaperExport,
   downloadGeneratedPaperImages,
   fetchBlueprints,
   fetchGeneratedPaperDetail,
   fetchGeneratedPapers,
-  fetchQuestionBank,
-  fetchQuestionBankFilters,
-  fetchSchoolGroups,
   submitPaperToHod,
   updateGeneratedPaper,
 } from "../../services/api";
 
-const BOARD_NAME = "Tamil Nadu State Board (Samacheer Kalvi)";
-const CLASSES = ["Class 10", "Class 12"];
-const SUBJECTS = ["Mathematics", "Science", "Social Science", "English"];
-const ACADEMIC_YEARS = ["2024-2025", "2025-2026", "2026-2027"];
-const QUESTION_TYPES = [
-  "MCQ",
-  "Very Short Answer",
-  "Short Answer",
-  "Long Answer",
-];
-const DIFFICULTIES = ["Easy", "Medium", "Hard"];
 const DEFAULT_INSTRUCTIONS =
   "1. Read all questions carefully before answering.\n" +
   "2. Write neatly and show all necessary steps for problem questions.\n" +
   "3. Internal OR choices carry marks once; attempt only one option where OR is given.";
-
-function makeSectionId() {
-  return `sec-${Math.random().toString(36).slice(2, 9)}`;
-}
 
 function GeneratedPaperPreview({ paperId }) {
   const navigate = useNavigate();
@@ -582,131 +560,26 @@ export default function CreateQuestionPaperPage() {
   const { paperId } = useParams();
   const [searchParams] = useSearchParams();
   const initialBlueprintId = searchParams.get("blueprintId") || "";
-  const { user } = useAuth();
   const navigate = useNavigate();
 
   const [creationMode, setCreationMode] = useState("previous_papers");
   const [savedBlueprints, setSavedBlueprints] = useState([]);
-  const [schoolGroups, setSchoolGroups] = useState([]);
-  const [selectedBlueprint, setSelectedBlueprint] = useState(null);
-  const [step, setStep] = useState(1);
   const [savedPapers, setSavedPapers] = useState([]);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
-  // Step 1: Examination Details
-  const [examForm, setExamForm] = useState({
-    board_name: BOARD_NAME,
-    class_name: "Class 10",
-    group_id: "",
-    subject_id: "",
-    medium: "English",
-    subject: "Mathematics",
-    exam_name: "Quarterly Examination",
-    paper_heading: "QUARTERLY EXAMINATION",
-    school_name_heading: user?.school_name || "",
-    academic_year: "2025-2026",
-    exam_date: "",
-    duration: "3 Hours",
-    max_marks: 100,
-    instructions: DEFAULT_INSTRUCTIONS,
-    include_shared_bank: false,
-  });
-
-  // Step 2: Master structure loaded strictly from an existing saved blueprint
-  const [sections, setSections] = useState([]);
-  const [activeSectionId, setActiveSectionId] = useState("");
-
-  // Step 3: Approved Question Bank Selector
-  const [bankQuestions, setBankQuestions] = useState([]);
-  const [bankLoading, setBankLoading] = useState(false);
-  const [bankFiltersMeta, setBankFiltersMeta] = useState({
-    chapters: [],
-    topics: [],
-  });
-  const [bankFilters, setBankFilters] = useState({
-    search: "",
-    class_name: "",
-    subject: "",
-    chapter: "",
-    topic: "",
-    marks: "",
-    question_type: "",
-    difficulty: "",
-  });
-
-  useEffect(() => {
-    if (!activeSectionId && sections[0]) {
-      setActiveSectionId(sections[0].localId);
-    }
-  }, [sections, activeSectionId]);
-
-  useEffect(() => {
-    if (user?.school_name && !examForm.school_name_heading) {
-      setExamForm((prev) => ({
-        ...prev,
-        school_name_heading: user.school_name,
-      }));
-    }
-  }, [user, examForm.school_name_heading]);
-
-  function applySavedBlueprintToBank(bp) {
-    setSelectedBlueprint(bp);
-    if (!bp) {
-      setSections([]);
-      setActiveSectionId("");
-      return;
-    }
-    setExamForm((prev) => ({
-      ...prev,
-      board_name: bp.board_name || prev.board_name,
-      class_name: bp.class_name,
-      group_id: bp.group_id ? String(bp.group_id) : "",
-      subject_id: bp.subject_id ? String(bp.subject_id) : "",
-      medium: bp.medium || prev.medium,
-      subject: bp.subject,
-      academic_year: bp.academic_year || prev.academic_year,
-      exam_name: bp.exam_name || prev.exam_name,
-      paper_heading: (bp.exam_name || prev.exam_name).toUpperCase(),
-      duration: bp.duration || prev.duration,
-      max_marks: Number(bp.max_marks) || 100,
-      instructions: bp.instructions || DEFAULT_INSTRUCTIONS,
-    }));
-    const mapped = (bp.sections || []).map((s) => ({
-      localId: makeSectionId(),
-      section_name: s.section_name,
-      question_type: s.question_type,
-      num_questions: s.num_questions,
-      marks_per_question: s.marks_per_question,
-      allow_internal_or: Boolean(s.allow_internal_or),
-      allow_duplicates: Boolean(s.allow_duplicates),
-      items: [],
-    }));
-    setSections(mapped);
-    setActiveSectionId(mapped[0]?.localId || "");
-  }
 
   const loadSavedPapers = useCallback(async () => {
     try {
-      const [data, bps, grps] = await Promise.all([
+      const [data, bps] = await Promise.all([
         fetchGeneratedPapers(),
         fetchBlueprints().catch(() => []),
-        fetchSchoolGroups({ class_name: "Class 12", active_only: true }).catch(() => []),
       ]);
       setSavedPapers(data || []);
       setSavedBlueprints(bps || []);
-      setSchoolGroups(grps || []);
-      if (initialBlueprintId && bps?.length) {
-        const bp = bps.find((b) => String(b.id) === String(initialBlueprintId));
-        if (bp) {
-          applySavedBlueprintToBank(bp);
-        }
-      }
     } catch {
       // ignore initial list failure
     }
-  }, [initialBlueprintId]);
+  }, []);
 
   useEffect(() => {
     if (!paperId) {
@@ -714,213 +587,8 @@ export default function CreateQuestionPaperPage() {
     }
   }, [paperId, loadSavedPapers]);
 
-  const loadApprovedBank = useCallback(async () => {
-    setBankLoading(true);
-    try {
-      const [meta, items] = await Promise.all([
-        fetchQuestionBankFilters(examForm.include_shared_bank),
-        fetchQuestionBank({
-          ...bankFilters,
-          include_shared: examForm.include_shared_bank,
-        }),
-      ]);
-      setBankFiltersMeta({
-        chapters: meta.chapters || [],
-        topics: meta.topics || [],
-      });
-      setBankQuestions(items || []);
-    } catch (err) {
-      setError(err.message || "Failed to load approved Question Bank.");
-    } finally {
-      setBankLoading(false);
-    }
-  }, [bankFilters, examForm.include_shared_bank]);
-
-  useEffect(() => {
-    if (step === 3 && !paperId) {
-      const timer = setTimeout(loadApprovedBank, 180);
-      return () => clearTimeout(timer);
-    }
-  }, [step, paperId, loadApprovedBank]);
-
-  const blueprintTotal = useMemo(
-    () =>
-      sections.reduce(
-        (sum, s) => sum + (Number(s.num_questions) || 0) * (Number(s.marks_per_question) || 0),
-        0
-      ),
-    [sections]
-  );
-
-  const selectedTotal = useMemo(
-    () =>
-      sections.reduce(
-        (sum, s) => sum + s.items.length * (Number(s.marks_per_question) || 0),
-        0
-      ),
-    [sections]
-  );
-
-  const allSelectedIds = useMemo(() => {
-    const ids = new Set();
-    sections.forEach((s) => {
-      s.items.forEach((it) => {
-        ids.add(it.question.id);
-        if (it.or_question) ids.add(it.or_question.id);
-      });
-    });
-    return ids;
-  }, [sections]);
-
   if (paperId) {
     return <GeneratedPaperPreview paperId={paperId} />;
-  }
-
-  function addSection() {
-    const newSec = {
-      localId: makeSectionId(),
-      section_name: `PART - ${sections.length + 1}`,
-      question_type: "Short Answer",
-      num_questions: 1,
-      marks_per_question: 2,
-      allow_internal_or: false,
-      allow_duplicates: false,
-      items: [],
-    };
-    setSections((prev) => [...prev, newSec]);
-    setActiveSectionId(newSec.localId);
-  }
-
-  function removeSection(localId) {
-    if (sections.length <= 1) {
-      setError("At least one section is required in the blueprint.");
-      return;
-    }
-    const next = sections.filter((s) => s.localId !== localId);
-    setSections(next);
-    if (activeSectionId === localId && next[0]) {
-      setActiveSectionId(next[0].localId);
-    }
-  }
-
-  function updateSection(localId, patch) {
-    setSections((prev) =>
-      prev.map((s) => (s.localId === localId ? { ...s, ...patch } : s))
-    );
-  }
-
-  function addQuestionToActiveSection(question) {
-    setError("");
-    const active = sections.find((s) => s.localId === activeSectionId);
-    if (!active) return;
-
-    if (!active.allow_duplicates && allSelectedIds.has(question.id)) {
-      setError(
-        `Question #${question.id} is already selected. Enable "Allow Duplicates" on this section if intentional.`
-      );
-      return;
-    }
-    if (active.items.length >= Number(active.num_questions)) {
-      setError(
-        `Section '${active.section_name}' already has ${active.num_questions} question(s) selected.`
-      );
-      return;
-    }
-    updateSection(active.localId, {
-      items: [...active.items, { question, or_question: null }],
-    });
-  }
-
-  function attachOrQuestion(sectionLocalId, itemIndex, orQuestion) {
-    setError("");
-    const sec = sections.find((s) => s.localId === sectionLocalId);
-    if (!sec) return;
-    if (!sec.allow_duplicates && allSelectedIds.has(orQuestion.id)) {
-      setError(`Question #${orQuestion.id} is already used in this paper.`);
-      return;
-    }
-    const updatedItems = sec.items.map((it, idx) =>
-      idx === itemIndex ? { ...it, or_question: orQuestion } : it
-    );
-    updateSection(sectionLocalId, { items: updatedItems });
-  }
-
-  function removeQuestionFromSection(sectionLocalId, itemIndex) {
-    const sec = sections.find((s) => s.localId === sectionLocalId);
-    if (!sec) return;
-    updateSection(sectionLocalId, {
-      items: sec.items.filter((_, idx) => idx !== itemIndex),
-    });
-  }
-
-  function moveQuestionInSection(sectionLocalId, itemIndex, direction) {
-    const sec = sections.find((s) => s.localId === sectionLocalId);
-    if (!sec) return;
-    const target = itemIndex + direction;
-    if (target < 0 || target >= sec.items.length) return;
-    const next = [...sec.items];
-    const [moved] = next.splice(itemIndex, 1);
-    next.splice(target, 0, moved);
-    updateSection(sectionLocalId, { items: next });
-  }
-
-  async function handleGeneratePaper() {
-    setError("");
-    setSuccess("");
-    if (!examForm.exam_name.trim()) {
-      setError("Examination name is required.");
-      return;
-    }
-    if (sections.every((s) => s.items.length === 0)) {
-      setError("Please select at least one HOD-approved question from the Question Bank.");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const created = await createGeneratedPaper({
-        board_name: examForm.board_name,
-        class_name: examForm.class_name,
-        group_id:
-          examForm.class_name === "Class 12" && examForm.group_id
-            ? Number(examForm.group_id)
-            : null,
-        subject_id:
-          examForm.class_name === "Class 12" && examForm.subject_id
-            ? Number(examForm.subject_id)
-            : null,
-        medium: examForm.medium,
-        subject: examForm.subject,
-        exam_name: examForm.exam_name.trim(),
-        paper_heading: examForm.paper_heading.trim() || examForm.exam_name.trim(),
-        school_name_heading:
-          examForm.school_name_heading.trim() || user?.school_name || "School",
-        academic_year: examForm.academic_year,
-        exam_date: examForm.exam_date || null,
-        duration: examForm.duration.trim(),
-        max_marks: selectedBlueprint ? Number(selectedBlueprint.max_marks) : (Number(examForm.max_marks) || 0),
-        instructions: examForm.instructions,
-        blueprint_id: selectedBlueprint ? selectedBlueprint.id : null,
-        include_shared_bank: examForm.include_shared_bank,
-        sections: sections.map((s) => ({
-          section_name: s.section_name.trim(),
-          question_type: s.question_type,
-          num_questions: Number(s.num_questions) || 1,
-          marks_per_question: Number(s.marks_per_question) || 1,
-          allow_internal_or: Boolean(s.allow_internal_or),
-          allow_duplicates: Boolean(s.allow_duplicates),
-          items: s.items.map((it) => ({
-            question_id: it.question.id,
-            or_question_id: it.or_question ? it.or_question.id : null,
-          })),
-        })),
-      });
-      navigate(`/teacher/create-paper/${created.id}`);
-    } catch (err) {
-      setError(err.message || "Failed to generate question paper.");
-    } finally {
-      setSubmitting(false);
-    }
   }
 
   async function handleDeleteSaved(id) {
@@ -932,10 +600,6 @@ export default function CreateQuestionPaperPage() {
       setError(err.message || "Failed to delete generated paper.");
     }
   }
-
-  const activeSection = sections.find((s) => s.localId === activeSectionId);
-  const marksMatchMax = blueprintTotal === Number(examForm.max_marks);
-  const selectedMatchMax = selectedTotal === Number(examForm.max_marks);
 
   return (
     <div>
@@ -953,11 +617,22 @@ export default function CreateQuestionPaperPage() {
         </Link>
       </div>
 
+      {error && (
+        <div className="alert alert-error" role="alert">
+          {error}
+        </div>
+      )}
+      {success && (
+        <div className="alert alert-success" role="status">
+          {success}
+        </div>
+      )}
+
       {/* Generation Method Selector */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
           gap: 12,
           marginBottom: 20,
         }}
@@ -972,19 +647,11 @@ export default function CreateQuestionPaperPage() {
         </button>
         <button
           type="button"
-          className={`btn ${creationMode === "question_bank" ? "btn-primary" : "btn-secondary"}`}
-          style={{ padding: "12px 14px", textAlign: "left" }}
-          onClick={() => setCreationMode("question_bank")}
-        >
-          <strong>Option 2:</strong> Approved Questions
-        </button>
-        <button
-          type="button"
           className={`btn ${creationMode === "ai_syllabus" ? "btn-primary" : "btn-secondary"}`}
           style={{ padding: "12px 14px", textAlign: "left" }}
           onClick={() => setCreationMode("ai_syllabus")}
         >
-          <strong>Option 3:</strong> Syllabus &amp; Blueprint (AI)
+          <strong>Option 2:</strong> Syllabus &amp; Blueprint (AI)
         </button>
         <button
           type="button"
@@ -1015,636 +682,6 @@ export default function CreateQuestionPaperPage() {
           initialBlueprintId={initialBlueprintId}
           onCreated={(newId) => navigate(`/teacher/create-paper/${newId}`)}
         />
-      )}
-
-      {creationMode === "question_bank" && (
-      <>
-      {error && (
-        <div className="alert alert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {success && (
-        <div className="alert alert-success" role="status">
-          {success}
-        </div>
-      )}
-
-      <div className="builder-step-tabs" role="tablist">
-        <button
-          type="button"
-          className={`step-tab ${step === 1 ? "active" : ""}`}
-          onClick={() => setStep(1)}
-        >
-          1. Examination Details
-        </button>
-        <button
-          type="button"
-          className={`step-tab ${step === 2 ? "active" : ""}`}
-          onClick={() => setStep(2)}
-        >
-          2. Select Saved Blueprint{" "}
-          {selectedBlueprint ? `(${selectedBlueprint.max_marks} Marks)` : "(Required)"}
-        </button>
-        <button
-          type="button"
-          className={`step-tab ${step === 3 ? "active" : ""}`}
-          onClick={() => setStep(3)}
-        >
-          3. Select Approved Questions ({selectedTotal} / {examForm.max_marks} Marks)
-        </button>
-      </div>
-
-      {step === 1 && (
-        <div className="card" style={{ marginBottom: 20 }}>
-          <div className="card-header">
-            <h2>Examination Details</h2>
-          </div>
-          <div className="card-body">
-            <div className="form-grid">
-              <div className="form-group">
-                <label>Board Name</label>
-                <select
-                  className="form-control"
-                  value={examForm.board_name}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, board_name: e.target.value })
-                  }
-                >
-                  <option value={BOARD_NAME}>{BOARD_NAME}</option>
-                </select>
-              </div>
-              <div className="form-group">
-                <label>School Name</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={examForm.school_name_heading}
-                  onChange={(e) =>
-                    setExamForm({
-                      ...examForm,
-                      school_name_heading: e.target.value,
-                    })
-                  }
-                />
-              </div>
-              <ClassGroupSubjectFields
-                className={examForm.class_name}
-                groupId={examForm.group_id}
-                subject={examForm.subject}
-                subjectId={examForm.subject_id}
-                groups={schoolGroups}
-                onClassChange={(nextClass) => {
-                  setExamForm((prev) => ({
-                    ...prev,
-                    class_name: nextClass,
-                    group_id: "",
-                    subject_id: "",
-                    subject: nextClass === "Class 10" ? "Mathematics" : "",
-                  }));
-                  setSelectedBlueprint(null);
-                  setSections([]);
-                }}
-                onGroupChange={(chosen) => {
-                  setExamForm((prev) => ({
-                    ...prev,
-                    group_id: chosen ? String(chosen.id) : "",
-                    subject_id: "",
-                    subject: "",
-                  }));
-                  setSelectedBlueprint(null);
-                  setSections([]);
-                }}
-                onSubjectChange={({ name, id }) => {
-                  setExamForm((prev) => ({
-                    ...prev,
-                    subject: name,
-                    subject_id: id ? String(id) : "",
-                  }));
-                  setSelectedBlueprint(null);
-                  setSections([]);
-                }}
-              />
-              <div className="form-group">
-                <label>Medium</label>
-                <select
-                  className="form-control"
-                  value={examForm.medium}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, medium: e.target.value })
-                  }
-                >
-                  <option value="English">English</option>
-                </select>
-              </div>
-              <div className="form-group">
-                <label>Academic Year</label>
-                <select
-                  className="form-control"
-                  value={examForm.academic_year}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, academic_year: e.target.value })
-                  }
-                >
-                  {ACADEMIC_YEARS.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label>Examination Name</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={examForm.exam_name}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, exam_name: e.target.value })
-                  }
-                  placeholder="e.g. Quarterly Examination"
-                />
-              </div>
-              <div className="form-group">
-                <label>Paper Heading</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={examForm.paper_heading}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, paper_heading: e.target.value })
-                  }
-                />
-              </div>
-              <div className="form-group">
-                <label>Examination Date</label>
-                <input
-                  type="date"
-                  className="form-control"
-                  value={examForm.exam_date}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, exam_date: e.target.value })
-                  }
-                />
-              </div>
-              <div className="form-group">
-                <label>Duration</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={examForm.duration}
-                  onChange={(e) =>
-                    setExamForm({ ...examForm, duration: e.target.value })
-                  }
-                  placeholder="e.g. 3 Hours"
-                />
-              </div>
-              <div className="form-group">
-                <label>Maximum Marks (Loaded from Saved Blueprint)</label>
-                <input
-                  type="number"
-                  className="form-control"
-                  value={selectedBlueprint ? selectedBlueprint.max_marks : examForm.max_marks}
-                  disabled
-                  title="Select a saved blueprint in Step 2 to change total marks"
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label>General Examination Instructions</label>
-              <textarea
-                className="form-control"
-                rows={3}
-                value={examForm.instructions}
-                onChange={(e) =>
-                  setExamForm({ ...examForm, instructions: e.target.value })
-                }
-              />
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setStep(2)}
-              >
-                Next: Select Saved Blueprint
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {step === 2 && (
-        <div className="card" style={{ marginBottom: 20 }}>
-          <div className="card-header">
-            <h2>Select Existing Saved Blueprint</h2>
-            <Link to="/teacher/blueprints" className="btn btn-secondary btn-sm">
-              Open Blueprint Management
-            </Link>
-          </div>
-          <div className="card-body">
-            <p style={{ fontSize: 13, color: "#475569", marginTop: 0 }}>
-              Choose a saved blueprint for <strong>{examForm.class_name}</strong> —{" "}
-              <strong>{examForm.subject}</strong>. All total marks, sections, question
-              types, unit/chapter weightage, difficulty balance, internal OR choices,
-              duration, and instructions load automatically from your saved blueprint.
-            </p>
-
-            <SavedBlueprintPicker
-              className={examForm.class_name}
-              groupId={examForm.group_id}
-              subject={examForm.subject}
-              blueprints={savedBlueprints}
-              selectedBlueprintId={selectedBlueprint?.id || ""}
-              onSelectBlueprint={applySavedBlueprintToBank}
-            />
-
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                marginTop: 18,
-              }}
-            >
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setStep(1)}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!selectedBlueprint}
-                onClick={() => setStep(3)}
-              >
-                Next: Select Approved Questions
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {step === 3 && (
-        <div>
-          <div
-            className={`alert ${selectedMatchMax ? "alert-success" : "alert-info"}`}
-          >
-            Selected Marks: <strong>{selectedTotal}</strong> / Maximum Marks:{" "}
-            <strong>{examForm.max_marks}</strong> (OR alternatives are counted
-            once.)
-          </div>
-
-          <div className="selector-split-grid" style={{ marginBottom: 20 }}>
-            {/* Left: Approved Question Bank */}
-            <div className="card">
-              <div className="card-header">
-                <h2>Approved Question Bank</h2>
-                <label style={{ fontSize: 12.5, display: "flex", gap: 6 }}>
-                  <input
-                    type="checkbox"
-                    checked={examForm.include_shared_bank}
-                    onChange={(e) =>
-                      setExamForm({
-                        ...examForm,
-                        include_shared_bank: e.target.checked,
-                      })
-                    }
-                  />
-                  Include shared schools
-                </label>
-              </div>
-              <div className="card-body">
-                <div style={{ marginBottom: 10 }}>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="Search approved questions..."
-                    value={bankFilters.search}
-                    onChange={(e) =>
-                      setBankFilters({ ...bankFilters, search: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="bank-filters-grid" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-                  <select
-                    className="form-control"
-                    value={bankFilters.class_name}
-                    onChange={(e) =>
-                      setBankFilters({
-                        ...bankFilters,
-                        class_name: e.target.value,
-                      })
-                    }
-                  >
-                    <option value="">All Classes</option>
-                    {CLASSES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="form-control"
-                    value={bankFilters.subject}
-                    onChange={(e) =>
-                      setBankFilters({ ...bankFilters, subject: e.target.value })
-                    }
-                  >
-                    <option value="">All Subjects</option>
-                    {SUBJECTS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="form-control"
-                    value={bankFilters.chapter}
-                    onChange={(e) =>
-                      setBankFilters({ ...bankFilters, chapter: e.target.value })
-                    }
-                  >
-                    <option value="">All Chapters</option>
-                    {bankFiltersMeta.chapters.map((ch) => (
-                      <option key={ch} value={ch}>
-                        {ch}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="form-control"
-                    value={bankFilters.topic}
-                    onChange={(e) =>
-                      setBankFilters({ ...bankFilters, topic: e.target.value })
-                    }
-                  >
-                    <option value="">All Topics</option>
-                    {bankFiltersMeta.topics.map((tp) => (
-                      <option key={tp} value={tp}>
-                        {tp}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="form-control"
-                    value={bankFilters.marks}
-                    onChange={(e) =>
-                      setBankFilters({ ...bankFilters, marks: e.target.value })
-                    }
-                  >
-                    <option value="">All Marks</option>
-                    {[1, 2, 3, 4, 5, 10].map((m) => (
-                      <option key={m} value={String(m)}>
-                        {m} Marks
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="form-control"
-                    value={bankFilters.question_type}
-                    onChange={(e) =>
-                      setBankFilters({
-                        ...bankFilters,
-                        question_type: e.target.value,
-                      })
-                    }
-                  >
-                    <option value="">All Types</option>
-                    {QUESTION_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="form-control"
-                    value={bankFilters.difficulty}
-                    onChange={(e) =>
-                      setBankFilters({
-                        ...bankFilters,
-                        difficulty: e.target.value,
-                      })
-                    }
-                  >
-                    <option value="">All Difficulties</option>
-                    {DIFFICULTIES.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {bankLoading ? (
-                  <div className="empty-state">
-                    <div className="spinner" style={{ margin: "0 auto 8px" }} />
-                    <p>Loading approved questions...</p>
-                  </div>
-                ) : bankQuestions.length === 0 ? (
-                  <div className="empty-state">
-                    <h3>No HOD-approved questions found</h3>
-                    <p>
-                      Only HOD-approved questions from the Question Bank can be
-                      selected here.
-                    </p>
-                  </div>
-                ) : (
-                  <div style={{ display: "grid", gap: 10, maxHeight: 520, overflowY: "auto" }}>
-                    {bankQuestions.map((q) => {
-                      const alreadyUsed = allSelectedIds.has(q.id);
-                      return (
-                        <div key={q.id} className="duplicate-col">
-                          <div className="question-badges" style={{ marginBottom: 6 }}>
-                            <span className="q-num-badge">{q.question_number}</span>
-                            <span className="q-meta-pill">{q.class_name}</span>
-                            <span className="q-meta-pill">{q.subject}</span>
-                            <span className="q-meta-pill">{q.marks} Marks</span>
-                            <span className="q-meta-pill">{q.question_type}</span>
-                            {alreadyUsed && (
-                              <span className="status-badge status-approved">Selected</span>
-                            )}
-                          </div>
-                          <div style={{ fontSize: 13.5, marginBottom: 6 }}>
-                            {q.question_text}
-                          </div>
-                          <div className="table-actions" style={{ flexWrap: "wrap" }}>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              onClick={() => addQuestionToActiveSection(q)}
-                            >
-                              + Add to {activeSection?.section_name || "Section"}
-                            </button>
-                            {activeSection?.allow_internal_or &&
-                              activeSection.items.length > 0 && (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() =>
-                                    attachOrQuestion(
-                                      activeSection.localId,
-                                      activeSection.items.length - 1,
-                                      q
-                                    )
-                                  }
-                                >
-                                  Set as OR for last Q
-                                </button>
-                              )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Right: Selected Questions by Section */}
-            <div className="card">
-              <div className="card-header">
-                <h2>Selected Questions</h2>
-              </div>
-              <div className="card-body">
-                {sections.map((sec) => (
-                  <div
-                    key={sec.localId}
-                    onClick={() => setActiveSectionId(sec.localId)}
-                    style={{
-                      border: `1.5px solid ${
-                        activeSectionId === sec.localId
-                          ? "var(--primary)"
-                          : "var(--border-color)"
-                      }`,
-                      borderRadius: "var(--radius-sm)",
-                      padding: 12,
-                      marginBottom: 12,
-                      cursor: "pointer",
-                      background:
-                        activeSectionId === sec.localId ? "#f0f7ff" : "#ffffff",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontWeight: 700,
-                        marginBottom: 8,
-                      }}
-                    >
-                      <span>
-                        {sec.section_name} ({sec.question_type})
-                      </span>
-                      <span>
-                        {sec.items.length}/{sec.num_questions} Qs •{" "}
-                        {sec.items.length * sec.marks_per_question}/
-                        {sec.num_questions * sec.marks_per_question} Marks
-                      </span>
-                    </div>
-
-                    {sec.items.length === 0 ? (
-                      <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                        Click this section and choose approved questions on the left.
-                      </div>
-                    ) : (
-                      <div style={{ display: "grid", gap: 8 }}>
-                        {sec.items.map((it, idx) => (
-                          <div
-                            key={`${sec.localId}-${idx}`}
-                            style={{
-                              background: "#ffffff",
-                              border: "1px solid var(--border-color)",
-                              borderRadius: 6,
-                              padding: 8,
-                              fontSize: 13,
-                            }}
-                          >
-                            <div>
-                              <strong>{idx + 1}. </strong>
-                              {it.question.question_text}
-                            </div>
-                            {it.or_question && (
-                              <div
-                                style={{
-                                  marginTop: 4,
-                                  color: "#92400e",
-                                  fontSize: 12.5,
-                                }}
-                              >
-                                <strong>(OR)</strong>{" "}
-                                {it.or_question.question_text}
-                              </div>
-                            )}
-                            <div className="table-actions" style={{ marginTop: 6 }}>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={idx === 0}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  moveQuestionInSection(sec.localId, idx, -1);
-                                }}
-                              >
-                                Up
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={idx === sec.items.length - 1}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  moveQuestionInSection(sec.localId, idx, 1);
-                                }}
-                              >
-                                Down
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-danger-outline btn-sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  removeQuestionFromSection(sec.localId, idx);
-                                }}
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setStep(2)}
-                  >
-                    Back to Blueprint
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={submitting}
-                    onClick={handleGeneratePaper}
-                  >
-                    {submitting
-                      ? "Generating Paper..."
-                      : "Generate & Preview Question Paper"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-      </>
       )}
 
       {/* Saved Generated Papers List */}
